@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { authFetch } from '../utils/authSession';
 import React, { useState, useEffect } from 'react';
 import {
@@ -35,6 +36,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const { t, language } = useLanguage();
   const { user, openAuthModal } = useAuth();
   const vi = language === 'vi';
+  const isNativeApp = Capacitor.isNativePlatform();
   const [activeTab, setActiveTab] = useState<'riasec' | 'profile'>('riasec');
   const [questionAnswers, setQuestionAnswers] = useState<Record<string, { rating: number; hasTried: boolean }>>(() => {
     // Restore past answers if saved
@@ -209,7 +211,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   const handleResetData = () => {
-    if (window.confirm(language === 'vi' ? 'Bắt đầu khảo sát mới? Lịch sử bài đã nộp và hạn mức vẫn được giữ. Từ lượt thứ hai cần 1 tín chỉ (50.000đ).' : 'Start a new survey? Submitted history and quota are retained. Retakes require one credit (50,000 VND).')) {
+    const confirmMessage = isNativeApp
+      ? language === 'vi'
+        ? 'Bắt đầu khảo sát mới? Lịch sử bài đã nộp trước đó vẫn được lưu giữ và hoàn toàn miễn phí trên ứng dụng.'
+        : 'Start a new survey? Your previous submission history is retained, and retakes are free in the app.'
+      : language === 'vi'
+        ? 'Bắt đầu khảo sát mới? Lịch sử bài đã nộp và hạn mức vẫn được giữ. Từ lượt thứ hai cần 1 tín chỉ (50.000đ).'
+        : 'Start a new survey? Submitted history and quota are retained. Retakes require one credit (50,000 VND).';
+    if (window.confirm(confirmMessage)) {
       const clean = {...profile,riasecScores:{R:0,I:0,A:0,S:0,E:0,C:0},riasecAnswerCount:0};
       setProfile(clean);
       setQuestionAnswers({});
@@ -288,19 +297,39 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <details className="md:hidden rounded-2xl bg-[var(--cv-amber-container)] text-[var(--cv-on-amber-container)] text-sm px-4">
           <summary className="min-h-[44px] flex items-center gap-2 cursor-pointer font-semibold">
             <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{vi ? 'Hướng dẫn & Chính sách thi lại (Miễn phí lần 1)' : 'Guide & Retake Policy (1st attempt free)'}</span>
+            <span>
+              {isNativeApp
+                ? vi
+                  ? 'Hướng dẫn làm trắc nghiệm RIASEC (Miễn phí)'
+                  : 'RIASEC Survey Guide (Free)'
+                : vi
+                  ? 'Hướng dẫn & Chính sách thi lại (Miễn phí lần 1)'
+                  : 'Guide & Retake Policy (1st attempt free)'}
+            </span>
           </summary>
           <div className="pb-3 space-y-2">
             <div className="font-bold">
-              {t.riasec.freeFirstAttempt}{' '}
+              {isNativeApp
+                ? vi
+                  ? 'Khảo sát RIASEC hoàn toàn miễn phí trên ứng dụng'
+                  : 'RIASEC survey is completely free in the app'
+                : t.riasec.freeFirstAttempt}{' '}
               <span className="text-xs font-medium">
                 ({t.riasec.attemptUsed} <strong>{quotaInfo?.totalAttempts ?? 0}</strong> {vi ? 'lần' : 'times'})
               </span>
             </div>
-            <p className="text-[13px] leading-relaxed">{t.riasec.retakePrompt}</p>
-            <span className="inline-block text-xs font-bold bg-white/70 px-3 py-1.5 rounded-full">
-              {t.riasec.retakeCreditStatus} {quotaInfo?.retakeCredits ?? 0}
-            </span>
+            <p className="text-[13px] leading-relaxed">
+              {isNativeApp
+                ? vi
+                  ? 'Bạn có thể làm và làm lại trắc nghiệm RIASEC miễn phí ngay trong ứng dụng để cập nhật gợi ý nghề nghiệp theo từng giai đoạn học tập.'
+                  : 'You can take and retake the RIASEC survey for free in the app to refresh your career recommendations anytime.'
+                : t.riasec.retakePrompt}
+            </p>
+            {!isNativeApp && (
+              <span className="inline-block text-xs font-bold bg-white/70 px-3 py-1.5 rounded-full">
+                {t.riasec.retakeCreditStatus} {quotaInfo?.retakeCredits ?? 0}
+              </span>
+            )}
           </div>
         </details>
 
@@ -309,20 +338,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <ShieldCheck className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
             <div className="space-y-0.5">
               <div className="font-bold flex flex-wrap items-center gap-x-2">
-                <span>{t.riasec.freeFirstAttempt}</span>
+                <span>
+                  {isNativeApp
+                    ? vi
+                      ? 'Khảo sát RIASEC hoàn toàn miễn phí trên ứng dụng'
+                      : 'RIASEC survey is completely free in the app'
+                    : t.riasec.freeFirstAttempt}
+                </span>
                 <span className="text-xs font-medium">
                   ({t.riasec.attemptUsed} <strong>{quotaInfo?.totalAttempts ?? 0}</strong> {vi ? 'lần' : 'times'})
                 </span>
               </div>
               <p className="text-[13px] leading-relaxed">
-                {t.riasec.retakePrompt}
+                {isNativeApp
+                  ? vi
+                    ? 'Bạn có thể làm và làm lại trắc nghiệm RIASEC miễn phí ngay trong ứng dụng để cập nhật gợi ý nghề nghiệp theo từng giai đoạn học tập.'
+                    : 'You can take and retake the RIASEC survey for free in the app to refresh your career recommendations anytime.'
+                  : t.riasec.retakePrompt}
               </p>
             </div>
           </div>
 
-          <span className="shrink-0 text-xs font-bold bg-white/70 px-3 py-1.5 rounded-full">
-            {t.riasec.retakeCreditStatus} {quotaInfo?.retakeCredits ?? 0}
-          </span>
+          {!isNativeApp && (
+            <span className="shrink-0 text-xs font-bold bg-white/70 px-3 py-1.5 rounded-full">
+              {t.riasec.retakeCreditStatus} {quotaInfo?.retakeCredits ?? 0}
+            </span>
+          )}
         </div>
 
         {quotaNotice && (

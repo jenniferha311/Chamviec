@@ -1,15 +1,31 @@
 import { randomUUID } from 'node:crypto';
 import { database, authenticatedUser, checked, endpoint } from './database.ts';
 import { ENTERPRISE_BATCHES } from './enterpriseAndQuotaService.ts';
-import { EnterpriseBatch, EnterpriseRegistration } from '../types';
+import { EnterpriseBatch } from '../types';
 
 const localBatches: EnterpriseBatch[] = ENTERPRISE_BATCHES.map((b) => ({ ...b }));
-const localEnterpriseRegistrations: EnterpriseRegistration[] = [];
-const localEieRegistrations: any[] = [];
+
+type PersistentHandlersDeps = {
+  authenticatedUser: typeof authenticatedUser;
+  database: typeof database;
+};
+
+let deps: PersistentHandlersDeps = {
+  authenticatedUser,
+  database,
+};
+
+export function setPersistentHandlersDepsForTest(
+  overrides: Partial<PersistentHandlersDeps> | null
+) {
+  deps = overrides
+    ? { authenticatedUser, database, ...overrides }
+    : { authenticatedUser, database };
+}
 
 async function optionalUser(req: any) {
   try {
-    return await authenticatedUser(req, false);
+    return await deps.authenticatedUser(req, false);
   } catch {
     return null;
   }
@@ -128,6 +144,7 @@ export const attemptsHandler = endpoint(async (req, res) => {
 
 export const registerHandler = endpoint(async (req, res) => {
   if (req.method !== 'POST') return res.status(405).end();
+  const u = await deps.authenticatedUser(req);
   const b = req.body || {};
   const isIndependentCandidate =
     typeof b.grade === 'string' &&
@@ -152,7 +169,6 @@ export const registerHandler = endpoint(async (req, res) => {
       .json({ success: false, message: 'Vui lòng điền tên và trường học.' });
   }
 
-  const u = await optionalUser(req);
   const allowed = [
     'studentName',
     'schoolName',
@@ -168,131 +184,107 @@ export const registerHandler = endpoint(async (req, res) => {
     allowed.filter((k) => b[k] !== undefined).map((k) => [k, b[k]])
   );
   payload.schoolName = resolvedSchoolName;
-  payload.studentEmail = payload.studentEmail || u?.email || 'hocsinh@chamviec.vn';
+  payload.studentEmail = payload.studentEmail || u.email || '';
 
-  if (u) {
-    try {
-      const { data, error } = await database().rpc('register_enterprise', {
-        p_user: u.id,
-        p_batch: b.batchId,
-        p_data: payload,
-      });
-      if (!error && data) {
-        return res.status(201).json({ success: true, data });
-      }
-    } catch {
-      // Fallback to local registration
+  const { data, error } = await deps.database().rpc('register_enterprise', {
+    p_user: u.id,
+    p_batch: b.batchId,
+    p_data: payload,
+  });
+  if (error) {
+    const msg = String(error.message || '');
+    if (msg.includes('Không tìm thấy chương trình')) {
+      return res
+        .status(404)
+        .json({ success: false, message: 'Không tìm thấy đợt trải nghiệm.' });
     }
+    if (msg.includes('đã đóng hoặc hết chỗ')) {
+      return res
+        .status(409)
+        .json({ success: false, message: 'Chương trình đã đóng hoặc hết chỗ.' });
+    }
+    checked({ data, error });
   }
-
-  const batch = localBatches.find((item) => item.id === b.batchId) || localBatches[0];
-  if (!batch) {
-    return res
-      .status(404)
-      .json({ success: false, message: 'Không tìm thấy đợt trải nghiệm.' });
-  }
-  if (batch.registeredSlots >= batch.totalSlots) {
-    return res
-      .status(409)
-      .json({ success: false, message: 'Chương trình đã hết chỗ.' });
-  }
-
-  batch.registeredSlots += 1;
-  const registration: EnterpriseRegistration = {
-    registrationCode: `CV-REG-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
-    batchId: batch.id,
-    batchName: batch.programName,
-    enterpriseName: batch.enterpriseName,
-    studentName: String(b.studentName).trim(),
-    schoolName: resolvedSchoolName,
-    grade: String(b.grade || 'Lớp 11'),
-    studentEmail: String(payload.studentEmail),
-    studentPhone: String(b.studentPhone || ''),
-    isInternationalStudent: Boolean(b.isInternationalStudent),
-    guardianName: b.guardianName ? String(b.guardianName) : undefined,
-    guardianPhone: b.guardianPhone ? String(b.guardianPhone) : undefined,
-    specialRequests: b.specialRequests ? String(b.specialRequests) : undefined,
-    ticketPriceVND: batch.ticketPriceVND,
-    status: 'DA_TIEP_NHAN',
-    registeredAt: new Date().toISOString(),
-  };
-  localEnterpriseRegistrations.unshift(registration);
-  return res.status(201).json({ success: true, data: registration });
+  return res.status(201).json({ success: true, data });
 });
 
 export const enterpriseAdminHandler = endpoint(async (req, res) => {
+  if (req.method !== 'GET' && req.method !== 'PATCH') return res.status(405).end();
+  await deps.authenticatedUser(req, true);
+
   if (req.method === 'GET') {
-    try {
-      const rows = checked(await database().from('enterprise_registrations').select('*'));
-      return res.json({
-        success: true,
-        total: rows.length,
-        data: rows.map((r: any) => ({ ...r.data, userId: r.user_id })),
-      });
-    } catch {
-      return res.json({
-        success: true,
-        total: localEnterpriseRegistrations.length,
-        data: localEnterpriseRegistrations,
-      });
-    }
+    const rows = checked(await deps.database().from('enterprise_registrations').select('*'));
+    return res.json({
+      success: true,
+      total: rows.length,
+      data: rows.map((r: any) => ({ ...r.data, userId: r.user_id })),
+    });
   }
-  if (req.method === 'PATCH') {
-    const status = req.body?.status;
-    const code = req.params?.code || req.query?.code;
-    if (
-      !['DA_TIEP_NHAN', 'CHO_THANH_TOAN', 'DA_THANH_TOAN', 'DA_XAC_NHAN', 'DA_HUY'].includes(
-        status
-      )
-    ) {
-      return res.status(400).json({ success: false, message: 'Trạng thái không hợp lệ.' });
-    }
-    try {
-      const db = database();
-      const rows = checked(
-        await db
-          .from('enterprise_registrations')
-          .select('*')
-          .contains('data', { registrationCode: code })
-      );
-      if (rows[0]) {
-        checked(
-          await db
-            .from('enterprise_registrations')
-            .update({ data: { ...rows[0].data, status } })
-            .eq('id', rows[0].id)
-        );
-        return res.json({ success: true });
-      }
-    } catch {
-      // Fallback to local update
-    }
-    const localItem = localEnterpriseRegistrations.find((r) => r.registrationCode === code);
-    if (!localItem) return res.status(404).json({ success: false });
-    localItem.status = status as any;
-    return res.json({ success: true });
+
+  const status = req.body?.status;
+  const code = req.params?.code || req.query?.code;
+  if (
+    !['DA_TIEP_NHAN', 'CHO_THANH_TOAN', 'DA_THANH_TOAN', 'DA_XAC_NHAN', 'DA_HUY'].includes(
+      status
+    )
+  ) {
+    return res.status(400).json({ success: false, message: 'Trạng thái không hợp lệ.' });
   }
-  return res.status(405).end();
+  const db = deps.database();
+  const rows = checked(
+    await db
+      .from('enterprise_registrations')
+      .select('*')
+      .contains('data', { registrationCode: code })
+  );
+  if (!rows[0]) {
+    return res.status(404).json({ success: false, message: 'Không tìm thấy đơn đăng ký.' });
+  }
+  checked(
+    await db
+      .from('enterprise_registrations')
+      .update({ data: { ...rows[0].data, status } })
+      .eq('id', rows[0].id)
+  );
+  return res.json({ success: true });
 });
 
 export const grantCreditHandler = endpoint(async (req, res) => {
   if (req.method !== 'POST') return res.status(405).end();
+  const admin = await deps.authenticatedUser(req, true);
+  const userId = req.body?.userId;
+  const amount = Number(req.body?.amount ?? 1);
+  if (typeof userId === 'string' && userId.trim()) {
+    if (!Number.isInteger(amount) || amount < 1 || amount > 100) {
+      return res
+        .status(400)
+        .json({ success: false, message: 'Số lượt cộng thêm không hợp lệ (1-100).' });
+    }
+    checked(
+      await deps.database().rpc('grant_survey_credit', {
+        p_admin: admin.id,
+        p_user: userId.trim(),
+        p_amount: amount,
+      })
+    );
+  }
   return res.json({ success: true });
 });
 
 export const eieHandler = endpoint(async (req, res) => {
   if (req.method === 'GET') {
     try {
-      const { count, error } = await database()
+      const { count, error } = await deps.database()
         .from('eie_registrations')
         .select('*', { count: 'exact', head: true });
-      if (!error) return res.json({ success: true, count });
+      if (!error) return res.json({ success: true, count: count ?? 0 });
     } catch {
-      // Fallback
+      // Fallback to 0 for public registration counter if DB unavailable
     }
-    return res.json({ success: true, count: localEieRegistrations.length });
+    return res.json({ success: true, count: 0 });
   }
   if (req.method !== 'POST') return res.status(405).end();
+  const u = await deps.authenticatedUser(req);
   const b = req.body || {};
   if (
     typeof b.fullName !== 'string' ||
@@ -304,58 +296,34 @@ export const eieHandler = endpoint(async (req, res) => {
       .json({ success: false, message: 'Họ tên hoặc khối lớp không hợp lệ.' });
   }
 
-  const u = await optionalUser(req);
-  if (u) {
-    try {
-      const db = database();
-      let row = checked(
-        await db.from('eie_registrations').select('data').eq('user_id', u.id).maybeSingle()
-      );
-      if (!row) {
-        checked(
-          await db.from('eie_registrations').upsert(
-            {
-              user_id: u.id,
-              data: {
-                registrationCode: `EIE-${randomUUID()}`,
-                fullName: b.fullName.trim(),
-                contactEmail: b.contactEmail || u.email,
-                gradeLevel: b.gradeLevel,
-                status: 'PENDING_RECEIVED',
-                createdAt: new Date().toISOString(),
-              },
-            },
-            { onConflict: 'user_id', ignoreDuplicates: true }
-          )
-        );
-        row = checked(
-          await db.from('eie_registrations').select('data').eq('user_id', u.id).single()
-        );
-      }
-      if (row?.data) {
-        return res.json({
-          success: true,
-          data: row.data,
-          message: 'Đã tiếp nhận đăng ký EIE.',
-        });
-      }
-    } catch {
-      // Fallback to local registration
-    }
+  const db = deps.database();
+  let row = checked(
+    await db.from('eie_registrations').select('data').eq('user_id', u.id).maybeSingle()
+  );
+  if (!row) {
+    checked(
+      await db.from('eie_registrations').upsert(
+        {
+          user_id: u.id,
+          data: {
+            registrationCode: `EIE-${randomUUID()}`,
+            fullName: b.fullName.trim(),
+            contactEmail: b.contactEmail || u.email,
+            gradeLevel: b.gradeLevel,
+            status: 'PENDING_RECEIVED',
+            createdAt: new Date().toISOString(),
+          },
+        },
+        { onConflict: 'user_id', ignoreDuplicates: true }
+      )
+    );
+    row = checked(
+      await db.from('eie_registrations').select('data').eq('user_id', u.id).single()
+    );
   }
-
-  const record = {
-    registrationCode: `EIE-${randomUUID().slice(0, 8).toUpperCase()}`,
-    fullName: b.fullName.trim(),
-    contactEmail: b.contactEmail || u?.email || 'hocsinh@chamviec.vn',
-    gradeLevel: b.gradeLevel,
-    status: 'PENDING_RECEIVED',
-    createdAt: new Date().toISOString(),
-  };
-  localEieRegistrations.push(record);
   return res.json({
     success: true,
-    data: record,
+    data: row.data,
     message: 'Đã tiếp nhận đăng ký EIE.',
   });
 });

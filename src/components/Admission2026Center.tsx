@@ -51,7 +51,7 @@ interface Admission2026CenterProps {
 
 export const Admission2026Center: React.FC<Admission2026CenterProps> = ({ onOpenChamAi }) => {
   const { t, language } = useLanguage();
-  const { user } = useAuth();
+  const { user, openAuthModal } = useAuth();
   const eieGradeTouchedRef = useRef(false);
   // Navigation inside Admission 2026 Center
   const [activeSubTab, setActiveSubTab] = useState<'regulations' | 'exam_repo' | 'eie_gift' | 'practice_arena'>('regulations');
@@ -164,6 +164,15 @@ export const Admission2026Center: React.FC<Admission2026CenterProps> = ({ onOpen
   // Submit EIE Registration
   const handleRegisterEie = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) {
+      setEieErrorMessage(
+        language === 'vi'
+          ? 'Vui lòng đăng nhập tài khoản CHẠM VIỆC để gửi đăng ký nhận tài khoản tiếng Anh EIE.'
+          : 'Please sign in to your CHẠM VIỆC account to register for the free EIE English account.'
+      );
+      openAuthModal('login');
+      return;
+    }
     if (!eieFullName.trim() || !eieEmail.trim() || !eieEmail.includes('@')) {
       setEieErrorMessage(
         language === 'vi'
@@ -186,15 +195,25 @@ export const Admission2026Center: React.FC<Admission2026CenterProps> = ({ onOpen
           contactEmail: eieEmail
         })
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => null);
+      if (res.status === 401) {
+        setEieErrorMessage(
+          data?.message ||
+            (language === 'vi'
+              ? 'Phiên đăng nhập đã hết hạn hoặc chưa đăng nhập. Vui lòng đăng nhập lại để gửi đăng ký.'
+              : 'Your session expired or you are not signed in. Please sign in again to submit your registration.')
+        );
+        openAuthModal('login');
+        return;
+      }
+      if (res.ok && data?.success) {
         setEieSuccessData({
           registrationCode: data.data.registrationCode,
           message: data.message
         });
       } else {
         setEieErrorMessage(
-          data.message || (language === 'vi' ? 'Không thể gửi đăng ký lúc này.' : 'Unable to submit registration right now.')
+          data?.message || (language === 'vi' ? 'Không thể gửi đăng ký lúc này.' : 'Unable to submit registration right now.')
         );
       }
     } catch (err) {
@@ -930,6 +949,33 @@ export const Admission2026Center: React.FC<Admission2026CenterProps> = ({ onOpen
               >
                 {language === 'vi' ? 'Đăng ký cho học sinh khác' : 'Register another student'}
               </button>
+            </div>
+          ) : !user ? (
+            <div className="cv-tonal-card p-5 sm:p-6 space-y-3 max-w-xl">
+              <div className="flex items-start gap-3">
+                <ShieldCheck className="w-5 h-5 text-[var(--md-sys-color-primary)] shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="space-y-1.5">
+                  <h4 className="cv-heading text-base">
+                    {language === 'vi'
+                      ? 'Đăng nhập để đăng ký tài khoản tiếng Anh EIE miễn phí'
+                      : 'Sign in to Register for Your Free EIE English Account'}
+                  </h4>
+                  <p className="text-sm text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+                    {language === 'vi'
+                      ? 'Để đảm bảo mã tiếp nhận EIE được lưu an toàn trên hệ thống và tránh thất lạc dữ liệu, em vui lòng đăng nhập hoặc tạo tài khoản CHẠM VIỆC miễn phí trước khi gửi đăng ký.'
+                      : 'To ensure your EIE confirmation code is securely saved on our server, please sign in or create a free CHẠM VIỆC account before submitting.'}
+                  </p>
+                </div>
+              </div>
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('login')}
+                  className="cv-btn cv-btn--filled"
+                >
+                  {language === 'vi' ? 'Đăng nhập / Đăng ký để tiếp tục' : 'Sign in / Sign up to continue'}
+                </button>
+              </div>
             </div>
           ) : (
             <form onSubmit={handleRegisterEie} className="space-y-4 max-w-xl">

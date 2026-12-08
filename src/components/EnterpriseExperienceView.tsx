@@ -140,6 +140,16 @@ export const EnterpriseExperienceView: React.FC = () => {
     e.preventDefault();
     if (!selectedBatch) return;
 
+    if (!user) {
+      setSubmitError(
+        language === 'vi'
+          ? 'Vui lòng đăng nhập tài khoản CHẠM VIỆC để gửi đăng ký và lưu phiếu trải nghiệm vào hệ thống.'
+          : 'Please sign in to your CHẠM VIỆC account to submit your registration and save your visit pass.'
+      );
+      openAuthModal('login');
+      return;
+    }
+
     if (!agreeTerms) {
       setSubmitError(language === 'vi' ? 'Vui lòng xác nhận đồng ý với quy định tham quan & an toàn doanh nghiệp.' : 'Please agree to corporate site tour and safety regulations.');
       return;
@@ -174,10 +184,21 @@ export const EnterpriseExperienceView: React.FC = () => {
         })
       });
 
-      const resData = await response.json();
+      const resData = await response.json().catch(() => null);
 
-      if (!response.ok || !resData.success) {
-        setSubmitError(resData.message || (language === 'vi' ? 'Đăng ký không thành công. Vui lòng thử lại.' : 'Registration failed. Please try again.'));
+      if (response.status === 401) {
+        setSubmitError(
+          resData?.message ||
+            (language === 'vi'
+              ? 'Phiên đăng nhập đã hết hạn hoặc chưa đăng nhập. Vui lòng đăng nhập lại để gửi đăng ký.'
+              : 'Your session expired or you are not signed in. Please sign in to submit your registration.')
+        );
+        openAuthModal('login');
+        return;
+      }
+
+      if (!response.ok || !resData?.success) {
+        setSubmitError(resData?.message || (language === 'vi' ? 'Đăng ký không thành công. Vui lòng thử lại.' : 'Registration failed. Please try again.'));
         return;
       }
 
@@ -306,8 +327,8 @@ export const EnterpriseExperienceView: React.FC = () => {
                 <Cloud className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" aria-hidden="true" />
                 <span className="truncate">
                   {language === 'vi'
-                    ? 'Đăng nhập (tùy chọn) để lưu phiếu đăng ký vào tài khoản'
-                    : 'Optional sign-in to save visit passes to your account'}
+                    ? 'Cần đăng nhập tài khoản để gửi đăng ký & lưu phiếu trải nghiệm trên hệ thống'
+                    : 'Sign in required to submit registrations & save your visit passes'}
                 </span>
               </span>
               <button
@@ -701,6 +722,40 @@ export const EnterpriseExperienceView: React.FC = () => {
                   <button
                     onClick={handleCloseModal}
                     className="cv-btn cv-btn--filled w-full sm:w-auto"
+                  >
+                    {t.common.close}
+                  </button>
+                </div>
+              </div>
+            ) : !user ? (
+              <div className="cv-tonal-card p-5 space-y-4 text-center">
+                <div className="w-12 h-12 rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-primary)] flex items-center justify-center mx-auto">
+                  <Lock className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <div className="space-y-1.5">
+                  <h4 className="cv-heading text-lg">
+                    {language === 'vi'
+                      ? 'Đăng nhập để đăng ký Trải nghiệm Doanh nghiệp'
+                      : 'Sign in to Register for Enterprise Experience'}
+                  </h4>
+                  <p className="text-sm text-[var(--md-sys-color-on-surface-variant)] leading-relaxed max-w-md mx-auto">
+                    {language === 'vi'
+                      ? 'Vui lòng đăng nhập hoặc tạo tài khoản CHẠM VIỆC miễn phí để phiếu đăng ký của em được lưu an toàn trên hệ thống và đồng bộ giữa Web & Android.'
+                      : 'Please sign in or create a free CHẠM VIỆC account so your visit registration and pass code are securely saved and synced across Web & Android.'}
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('login')}
+                    className="cv-btn cv-btn--filled"
+                  >
+                    {language === 'vi' ? 'Đăng nhập / Đăng ký' : 'Sign in / Sign up'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCloseModal}
+                    className="cv-btn cv-btn--outlined"
                   >
                     {t.common.close}
                   </button>

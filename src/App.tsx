@@ -11,7 +11,7 @@ import { Navbar } from './components/Navbar';
 import { LabId, StudentProfile } from './types';
 import { isValidLabId } from './data/labRegistry';
 import { loadStudentProfile, saveStudentProfile } from './utils/storage';
-import { Sparkles, ShieldCheck } from 'lucide-react';
+import { Sparkles, ShieldCheck, WifiOff } from 'lucide-react';
 import { useLanguage } from './i18n/LanguageContext';
 
 const ChamAiChatbot = lazy(() => import('./components/ChamAiChatbot').then(m => ({ default: m.ChamAiChatbot })));
@@ -60,6 +60,20 @@ export default function App() {
   const [hasLoadedChamAi, setHasLoadedChamAi] = useState(false);
   const [chamAiInitialPrompt, setChamAiInitialPrompt] = useState<string | null>(null);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false
+  );
+
+  useEffect(() => {
+    const handleOffline = () => setIsOffline(true);
+    const handleOnline = () => setIsOffline(false);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, []);
 
   // Visited tabs (no consecutive duplicates, capped) for the Android hardware back button
   const tabHistoryRef = useRef<string[]>([currentTab]);
@@ -259,6 +273,24 @@ export default function App() {
         isMoreOpen={isMoreOpen}
         setIsMoreOpen={setIsMoreOpen}
       />
+
+      {/* Lightweight offline status banner */}
+      {isOffline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="bg-(--cv-amber-container) text-(--cv-on-amber-container) border-b border-(--md-sys-color-outline-variant) px-4 py-2 text-xs sm:text-sm"
+        >
+          <div className="max-w-7xl mx-auto flex items-center gap-2">
+            <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
+              {language === 'vi'
+                ? 'Bạn đang ngoại tuyến — hồ sơ lưu trên máy, trắc nghiệm và xưởng 3D vẫn dùng được; đồng bộ tài khoản & Đom đóm LUMI trực tuyến cần kết nối mạng.'
+                : 'You are offline — your local profile, survey, and 3D labs remain usable; cloud sync and live Firefly LUMI require an internet connection.'}
+            </span>
+          </div>
+        </div>
+      )}
 
       {profileError && <p role="alert" className="p-3 text-rose-700">{profileError}</p>}
       {/* Main Content Area */}

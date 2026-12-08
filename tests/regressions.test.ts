@@ -22,6 +22,7 @@ import accountHandler, {
 import chamAiHandler from '../api/cham-ai.ts';
 import chamAiStreamHandler from '../api/cham-ai-stream.ts';
 import { enterpriseAdminHandler, grantCreditHandler, eieHandler } from '../src/server/supplementalApi.ts';
+import { setPersistentHandlersDepsForTest } from '../src/server/persistentHandlers.ts';
 import { getApiBaseUrl, resolveApiUrl } from '../src/utils/apiBase.ts';
 
 function memoryStorage() {
@@ -135,10 +136,31 @@ test('server configuration accepts integration aliases and reports missing setti
   }
 });
 
-test('admin and EIE APIs require an authenticated account', async () => {
+test('admin and EIE APIs require an authenticated account, and admin endpoints reject non-admins with 403', async () => {
   for (const [handler, method] of [[enterpriseAdminHandler, 'GET'], [enterpriseAdminHandler, 'PATCH'], [grantCreditHandler, 'POST'], [eieHandler, 'POST']] as const) {
-    const res=response(); await handler({method,headers:{},body:{}},res);
-    assert.equal(res.statusCode,401); assert.equal(res.body.data,undefined);
+    const res = response();
+    await handler({ method, headers: {}, body: {} }, res);
+    assert.equal(res.statusCode, 401);
+    assert.equal(res.body.data, undefined);
+  }
+
+  try {
+    setPersistentHandlersDepsForTest({
+      authenticatedUser: async (_req: any, admin = false) => {
+        if (admin) {
+          throw Object.assign(new Error('Bạn không có quyền quản trị.'), { status: 403 });
+        }
+        return { id: 'user-normal', email: 'student@example.com', role: 'user' } as any;
+      },
+    });
+    for (const [handler, method] of [[enterpriseAdminHandler, 'GET'], [enterpriseAdminHandler, 'PATCH'], [grantCreditHandler, 'POST']] as const) {
+      const res = response();
+      await handler({ method, headers: { authorization: 'Bearer user-token' }, body: {} }, res);
+      assert.equal(res.statusCode, 403);
+      assert.equal(res.body.success, false);
+    }
+  } finally {
+    setPersistentHandlersDepsForTest(null);
   }
 });
 
@@ -163,6 +185,8 @@ test('every Vercel API rewrite points to an existing serverless handler', () => 
   for (const source of ['/api/eie/register-english-account', '/api/enterprise/registrations', '/api/enterprise/registrations/:code/status', '/api/test-quota/grant-credit', '/privacy', '/delete-account']) {
     assert.ok(rewrites.some((r: any) => r.source === source), source);
   }
+  const vercelRaw = readFileSync(new URL('../vercel.json', import.meta.url), 'utf8');
+  assert.doesNotMatch(vercelRaw, /assetlinks\.json/);
 });
 
 test('resolveApiUrl keeps relative /api paths on web and prefixes production URL on Capacitor native', () => {
@@ -325,23 +349,45 @@ test('verify-otp and resend-otp validate payloads cleanly and support CORS prefl
   assert.equal(badResendEmail.body.success, false);
 });
 
-test('eieHandler accepts thi_sinh_tu_do alongside lop_10..lop_12', async () => {
-  const res = response();
-  await eieHandler(
-    {
-      method: 'POST',
-      headers: {},
-      body: {
-        fullName: 'Nguyễn Tự Do',
-        gradeLevel: 'thi_sinh_tu_do',
-        contactEmail: 'tudo@example.com',
+test('eieHandler accepts thi_sinh_tu_do alongside lop_10..lop_12 when authenticated', async () => {
+  let savedRow: any = null;
+  try {
+    setPersistentHandlersDepsForTest({
+      authenticatedUser: async () => ({ id: 'u-eie-1', email: 'tudo@example.com', role: 'user' }) as any,
+      database: (() => ({
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: savedRow, error: null }),
+              single: async () => ({ data: savedRow, error: null }),
+            }),
+          }),
+          upsert: async (row: any) => {
+            savedRow = { data: row.data };
+            return { data: null, error: null };
+          },
+        }),
+      })) as any,
+    });
+    const res = response();
+    await eieHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-token' },
+        body: {
+          fullName: 'Nguyễn Tự Do',
+          gradeLevel: 'thi_sinh_tu_do',
+          contactEmail: 'tudo@example.com',
+        },
       },
-    },
-    res,
-  );
-  assert.equal(res.statusCode, 200);
-  assert.equal(res.body.success, true);
-  assert.equal(res.body.data.gradeLevel, 'thi_sinh_tu_do');
+      res,
+    );
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.data.gradeLevel, 'thi_sinh_tu_do');
+  } finally {
+    setPersistentHandlersDepsForTest(null);
+  }
 });
 
 test('signup and resend-otp handle identities: [], silent 200 confirmed resend, SMTP classification, and zero PII logs', async () => {
