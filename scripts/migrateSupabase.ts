@@ -14,7 +14,7 @@ import {
 } from '../src/server/catalog.ts';
 import { CAREERS_DATA } from '../src/data/careers.ts';
 import { MAJORS_DATA, MAJOR_CATEGORIES } from '../src/data/majors.ts';
-import { UNIVERSITIES_DATA } from '../src/data/admissions.ts';
+import { ADMISSIONS_SNAPSHOT, UNIVERSITIES_DATA, hydrateAdmissionRecord } from '../src/data/admissions.ts';
 import { SIMULATION_TASKS } from '../src/data/tasks.ts';
 import { VIDEO_STORIES_DATA } from '../src/data/videoStories.ts';
 import { RIASEC_QUESTIONS, CAREER_VALUES_LIST, RIASEC_INFO } from '../src/data/riasecQuestions.ts';
@@ -22,8 +22,14 @@ import * as admissions2026 from '../src/data/admissions2026.ts';
 import { ENTERPRISE_BATCHES } from '../src/server/enterpriseAndQuotaService.ts';
 import { ENTERPRISE_PARTNERS } from '../src/data/enterprisePartners.ts';
 
-const snapshot = (kind: string) =>
-  JSON.parse(readFileSync(`public/data/admissions/${kind}-20261107.json`, 'utf8'));
+const snapshot = (kind: string) => {
+  const rows = JSON.parse(readFileSync(`public/data/admissions/${kind}-${ADMISSIONS_SNAPSHOT}.json`, 'utf8'));
+  if (kind === 'records') {
+    const uniById = new Map(UNIVERSITIES_DATA.map((u) => [u.id, u]));
+    return rows.map((r: any) => hydrateAdmissionRecord(r, uniById));
+  }
+  return rows;
+};
 
 export interface ReconciliationPlanItem {
   kind: string;
@@ -142,7 +148,7 @@ export function buildLocalCatalogGroups(): Record<string, any[]> {
         id: CATALOG_META_ID,
         schemaVersion: CATALOG_SCHEMA_VERSION,
         contentVersion: CATALOG_CONTENT_VERSION,
-        updatedAt: '2026-12-06T00:00:00.000Z',
+        updatedAt: '2026-12-09T00:00:00.000Z',
         reconciliationMode: 'preserve_admin_edits',
         managedEmptyKinds: ['consultation_experts'],
       },

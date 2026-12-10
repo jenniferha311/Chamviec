@@ -3,7 +3,14 @@ import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {Client} from 'pg';
 import {isDeepStrictEqual} from 'node:util';
 import {loadAdmissionSnapshot} from './admissionSnapshot.ts';
-import {readCatalog} from '../src/server/catalog.ts';
+import {UNIVERSITIES_DATA} from '../src/data/admissions.ts';
+import {
+ CATALOG_CONTENT_VERSION,
+ CATALOG_META_ID,
+ CATALOG_META_KIND,
+ CATALOG_SCHEMA_VERSION,
+ readCatalog,
+} from '../src/server/catalog.ts';
 
 async function run(){
  const {manifest,groups}=loadAdmissionSnapshot();
@@ -11,7 +18,7 @@ async function run(){
  if(new URL(process.env.SUPABASE_URL||'').hostname!==`${ref}.supabase.co` || !process.env.DATABASE_URL?.includes(ref))throw new Error('Unexpected database project');
  const client=new Client({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:true,ca:readFileSync('supabase/prod-ca-2021.crt','utf8')},connectionTimeoutMillis:15000});
  await client.connect();
- const kinds=Object.keys(groups);
+ const kinds=[...Object.keys(groups),'universities',CATALOG_META_KIND];
  const protectedTables=['profiles','user_roles','survey_quotas','survey_attempts','enterprise_batches','enterprise_registrations','eie_registrations','credit_grants'];
  const protectedCounts=async()=>Object.fromEntries(await Promise.all(protectedTables.map(async t=>[t,Number((await client.query(`select count(*) from public.${t}`)).rows[0].count)])));
  try{
@@ -36,6 +43,27 @@ async function run(){
    if(!isDeepStrictEqual(actual,data.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)))throw new Error('Database readback differs');
    counts[kind]=actual.length;
   }
+  // Upsert universities while preserving any admin-edited university records.
+  const uniData=UNIVERSITIES_DATA.map(u=>({...u,datasetOwner:'chamviec-admissions',datasetVersion:manifest.version}));
+  for(let i=0;i<uniData.length;i+=100){
+   await client.query(`insert into public.catalog(kind,id,data)
+    select 'universities',x->>'id',x from jsonb_array_elements($1::jsonb) x
+    on conflict(kind,id) do update set data=excluded.data
+    where coalesce((public.catalog.data->>'editedByAdmin')::boolean, false)=false`,[JSON.stringify(uniData.slice(i,i+100))]);
+  }
+  counts.universities=uniData.length;
+  // Sync catalog_meta so clients recognize the updated catalog content version.
+  const metaRow={
+   id:CATALOG_META_ID,
+   schemaVersion:CATALOG_SCHEMA_VERSION,
+   contentVersion:CATALOG_CONTENT_VERSION,
+   updatedAt:new Date().toISOString(),
+   reconciliationMode:'preserve_admin_edits',
+   managedEmptyKinds:['consultation_experts'],
+  };
+  await client.query(`insert into public.catalog(kind,id,data) values($1,$2,$3::jsonb)
+   on conflict(kind,id) do update set data=excluded.data`,[CATALOG_META_KIND,CATALOG_META_ID,JSON.stringify(metaRow)]);
+  counts[CATALOG_META_KIND]=1;
   if(!isDeepStrictEqual(before,await protectedCounts()))throw new Error('Protected table count changed');
   await client.query('commit');
   // Verify paginated PostgREST too; browser/API use this path rather than pg.
@@ -45,7 +73,7 @@ async function run(){
    if(readback.filter(r=>r.kind===kind&&ids.has(r.id)).length!==items.length)throw new Error('REST readback incomplete');
   }
   const report={projectRef:ref,importedAt:new Date().toISOString(),version:manifest.version,counts,removedLegacyRecords:removed.rowCount,protectedTablesUnchanged:true,postgrestReadbackVerified:true,manifest};
-  writeFileSync('docs/admissions/import-result-20261107.json',JSON.stringify(report,null,2)+'\n');
+  writeFileSync(`docs/admissions/import-result-${manifest.version}.json`,JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify({imported:counts,removedLegacyRecords:removed.rowCount,postgrestReadbackVerified:true}));
  }catch(error){await client.query('rollback');throw error;}finally{await client.end();}
 }

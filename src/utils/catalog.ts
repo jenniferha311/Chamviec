@@ -10,7 +10,7 @@ import { replaceConsultationExperts } from '../data/consultation.ts';
 import { resolveApiUrl } from './apiBase.ts';
 
 export const CATALOG_SCHEMA_VERSION = 2;
-export const CATALOG_CONTENT_VERSION = '2026.12.06';
+export const CATALOG_CONTENT_VERSION = '2026.12.09';
 export const CATALOG_META_KIND = 'catalog_meta';
 export const CATALOG_META_ID = 'current';
 
@@ -125,6 +125,7 @@ export function reconcileCatalogDataset<T extends { id?: string }>(
   options: {
     remoteIsStale: boolean;
     preserveLocalExtras?: boolean;
+    dropStaleOwnedRemote?: boolean;
   },
 ): T[] {
   if (!remoteRows.length) return [...localItems];
@@ -141,6 +142,13 @@ export function reconcileCatalogDataset<T extends { id?: string }>(
       if (isAdminEditedRow(row)) {
         merged.set(id, row.data);
       } else if (!localIds.has(id)) {
+        if (
+          options.dropStaleOwnedRemote &&
+          localItems.length > 0 &&
+          (row.data as any)?.datasetOwner === 'chamviec-admissions'
+        ) {
+          continue;
+        }
         merged.set(id, row.data);
       }
     }
@@ -156,7 +164,21 @@ export function reconcileCatalogDataset<T extends { id?: string }>(
   return [...remoteData, ...localExtras];
 }
 
-const VERSIONED_EDITORIAL_KINDS = new Set(['careers', 'majors', 'major_categories', 'tasks']);
+const VERSIONED_EDITORIAL_KINDS = new Set([
+  'careers',
+  'majors',
+  'major_categories',
+  'tasks',
+  'universities',
+  'admissions',
+  'university_programs',
+  'admission_coverage',
+]);
+const SNAPSHOT_OWNED_KINDS = new Set([
+  'admissions',
+  'university_programs',
+  'admission_coverage',
+]);
 
 /**
  * Applies a full validated set of remote catalog rows into the runtime catalog stores.
@@ -203,6 +225,7 @@ export function applyCatalogRows(
       const reconciled = reconcileCatalogDataset(array, kindRows, {
         remoteIsStale: isEditorial ? staleRemoteDetected : false,
         preserveLocalExtras: isEditorial,
+        dropStaleOwnedRemote: SNAPSHOT_OWNED_KINDS.has(kind),
       });
       array.splice(0, array.length, ...reconciled);
     }
@@ -276,6 +299,18 @@ export async function loadCatalog() {
     import('../data/riasecQuestions.ts'),
     import('../data/admissions2026.ts'),
   ]);
+
+  // Strictly AFTER all pages are fetched & validated: if remote DB is behind the bundled
+  // catalog content version, hydrate the newer local admissions snapshot before reconciling
+  // so expanded nationwide universities & cutoffs display immediately while preserving admin edits.
+  const remoteEnvelope = extractCatalogEnvelope(result.data);
+  if (isRemoteCatalogStale(remoteEnvelope) && admissions.ADMISSION_RECORDS.length === 0) {
+    try {
+      await admissions.loadAdmissionFallback();
+    } catch {
+      // Static snapshot unavailable in current environment; continue reconciling with remote rows.
+    }
+  }
 
   const arrays: Record<string, any[]> = {
     careers: careers.CAREERS_DATA,

@@ -11,7 +11,14 @@ import type {
   Major,
   University,
 } from '../types/index.ts';
-import { UNIVERSITIES_DATA, ADMISSION_RECORDS, ADMISSIONS_SNAPSHOT, UNIVERSITY_PROGRAMS, ADMISSION_COVERAGE } from '../data/admissions.ts';
+import {
+  UNIVERSITIES_DATA,
+  ADMISSION_RECORDS,
+  ADMISSIONS_SNAPSHOT,
+  UNIVERSITY_PROGRAMS,
+  ADMISSION_COVERAGE,
+  hydrateAdmissionRecord,
+} from '../data/admissions.ts';
 import { CAREERS_DATA } from '../data/careers.ts';
 import { MAJORS_DATA } from '../data/majors.ts';
 import { getAvailableLabs, getPrimaryLabForCareer } from '../data/labRegistry.ts';
@@ -576,7 +583,12 @@ function loadBundledAdmissionsSnapshotSync(): void {
     try {
       const records = JSON.parse(fs.readFileSync(recordsPath, 'utf-8'));
       if (Array.isArray(records) && records.length > 0) {
-        ADMISSION_RECORDS.splice(0, ADMISSION_RECORDS.length, ...records);
+        const uniById = new Map(UNIVERSITIES_DATA.map((u) => [u.id, u]));
+        ADMISSION_RECORDS.splice(
+          0,
+          ADMISSION_RECORDS.length,
+          ...records.map((r: any) => hydrateAdmissionRecord(r, uniById)),
+        );
       }
       const programsPath = path.join(dir, `programs-${ADMISSIONS_SNAPSHOT}.json`);
       if (UNIVERSITY_PROGRAMS.length === 0 && fs.existsSync(programsPath)) {

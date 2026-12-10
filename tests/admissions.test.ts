@@ -18,7 +18,7 @@ test('snapshot hashes, school coverage and all three published seasons validate'
 test('forecast accepts only comparable general THPT cutoffs',()=>{
  const base:any={scoreType:'cutoff',scoreScale:'Thang 30',method:'Điểm thi tốt nghiệp THPT'};
  assert(isThptComparable(base));
- for(const change of [{scoreScale:'Thang 100'},{scoreScale:'Chưa đối chiếu thang điểm; xem nguồn'},{scoreType:'floor'},{applicantGroup:'first_generation'},{method:'Xét tuyển kết hợp THPT và học bạ'}])assert(!isThptComparable({...base,...change}));
+ for(const change of [{scoreScale:'Thang 100'},{scoreScale:'Chưa đối chiếu thang điểm; xem nguồn'},{scoreType:'floor'},{applicantGroup:'first_generation'},{method:'Xét tuyển kết hợp THPT và học bạ'},{method:'Kỳ thi đánh giá đầu vào V-SAT'},{method:'Đánh giá năng lực chuyên biệt H-SCA'},{method:'Xét chứng chỉ SAT / ACT / IB'}])assert(!isThptComparable({...base,...change}));
  assert.deepEqual(admissionCampus({campusProvince:null,campusRegion:null} as any,{province:'Hà Nội',region:'Miền Bắc'} as any),{province:null,region:null});
 });
 

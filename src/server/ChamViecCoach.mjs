@@ -229,18 +229,39 @@ export function toPlainText(value) {
 
 function getAdmissionsRecords() {
   if (cachedAdmissions) return cachedAdmissions;
-  const candidates = [
-    path.resolve(process.cwd(), 'public/data/admissions/records-20261107.json'),
-    path.resolve(__dirname, '../../public/data/admissions/records-20261107.json'),
+  const dirs = [
+    path.resolve(process.cwd(), 'public/data/admissions'),
+    path.resolve(__dirname, '../../public/data/admissions'),
   ];
-  for (const filePath of candidates) {
+  for (const dirPath of dirs) {
     try {
-      if (fs.existsSync(filePath)) {
-        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-        if (Array.isArray(parsed)) {
-          cachedAdmissions = parsed;
-          return cachedAdmissions;
-        }
+      const manifestPath = path.join(dirPath, 'manifest.json');
+      if (!fs.existsSync(manifestPath)) continue;
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const recordsRel = manifest?.files?.records?.path;
+      if (!recordsRel) continue;
+      const recordsPath = path.join(dirPath, recordsRel);
+      if (!fs.existsSync(recordsPath)) continue;
+      const parsed = JSON.parse(fs.readFileSync(recordsPath, 'utf8'));
+      if (Array.isArray(parsed)) {
+        cachedAdmissions = parsed.map((rec) => {
+          const admissionCode = rec.admissionCode ?? rec.majorCode ?? '';
+          const majorName = rec.majorName ?? rec.programName ?? '';
+          const derivedUniName =
+            rec.universityName ||
+            (typeof rec.sourceDocument === 'string' && rec.sourceDocument.includes('–')
+              ? rec.sourceDocument.split('–').slice(-1)[0].trim()
+              : rec.universityId || '');
+          return {
+            ...rec,
+            universityName: derivedUniName,
+            admissionCode,
+            majorCode: rec.majorCode ?? admissionCode,
+            majorName,
+            programName: rec.programName ?? majorName,
+          };
+        });
+        return cachedAdmissions;
       }
     } catch {
       // ignore read failure

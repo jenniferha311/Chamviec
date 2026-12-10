@@ -5,6 +5,7 @@ import {
   PlayCircle,
   GraduationCap,
   MoreHorizontal,
+  LayoutGrid,
   Globe,
   Briefcase,
   BookOpen,
@@ -20,10 +21,24 @@ import {
 import { StudentProfile } from "../types";
 import { useLanguage } from "../i18n/LanguageContext";
 import { useAuth } from "./AuthContext";
+import {
+  getKaioGlassEnabled,
+  isNativeCapacitorApp,
+  setKaioGlassEnabled,
+  subscribeKaioGlass,
+} from "../utils/capacitorBridge";
+import { kaioHaptics } from "../utils/kaioHaptics";
+import { LayoutGroup, motion, useReducedMotion } from "motion/react";
+import {
+  KAIO_INSTANT_TRANSITION,
+  KAIO_SPRINGS,
+  KaioBottomSheet,
+  KaioVoiceOrb,
+} from "./kaio";
 
 interface NavbarProps {
   currentTab: string;
-  setCurrentTab: (tab: string) => void;
+  setCurrentTab: (tab: string, opts?: { fromBottomNav?: boolean }) => void;
   profile: StudentProfile;
   onOpenAssistant: () => void;
   /** Controlled state of the mobile "More" bottom sheet (so the hardware back button can close it). */
@@ -47,7 +62,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   isMoreOpen,
   setIsMoreOpen,
 }) => {
-  const { language, setLanguage } = useLanguage();
+  const { language, setLanguage, t } = useLanguage();
+  const [isNativeApp] = useState(() => isNativeCapacitorApp());
+  const reducedMotion = useReducedMotion();
+  const [glassEnabled, setGlassEnabled] = useState<boolean>(() => getKaioGlassEnabled());
   const { user, logout, openAuthModal, openAccountModal } = useAuth();
   const userInitial = (user?.email?.trim?.()[0] || "U").toUpperCase();
   const userShortName = user?.email ? String(user.email).split("@")[0] : "";
@@ -188,15 +206,19 @@ export const Navbar: React.FC<NavbarProps> = ({
     privacy: vi ? "Quyền riêng tư" : "Privacy Policy",
     admin: vi ? "Quản trị" : "Administration",
   };
-  const tagline = vi
-    ? "Hiểu mình. Thử nghề. Chọn tương lai."
-    : "Discover yourself. Explore your future.";
+  const tagline = isNativeApp
+    ? vi
+      ? "Hiểu mình · Thử nghề"
+      : "Discover · Explore"
+    : vi
+      ? "Hiểu mình. Thử nghề. Chọn tương lai."
+      : "Discover yourself. Explore your future.";
   const subtitle = currentTab === "home" ? tagline : allLabels[currentTab] || tagline;
 
-  function navigate(tab: string) {
+  function navigate(tab: string, opts?: { fromBottomNav?: boolean }) {
     if (menu.current) menu.current.open = false;
     setMoreOpen(false);
-    setCurrentTab(tab);
+    setCurrentTab(tab, opts);
   }
 
   // Hairline border once the page scrolls
@@ -216,9 +238,16 @@ export const Navbar: React.FC<NavbarProps> = ({
     return () => document.removeEventListener("pointerdown", close);
   }, []);
 
-  // Bottom sheet: focus, Escape, focus trap, body scroll lock, return focus
+  // Native Liquid Glass preference subscription
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!isNativeApp) return;
+    setGlassEnabled(getKaioGlassEnabled());
+    return subscribeKaioGlass(setGlassEnabled);
+  }, [isNativeApp]);
+
+  // Bottom sheet: focus, Escape, focus trap, body scroll lock, return focus (Web only; native uses KaioBottomSheet)
+  useEffect(() => {
+    if (!moreOpen || isNativeApp) return;
     const previouslyFocused = document.activeElement as HTMLElement | null;
     sheetRef.current?.focus();
     const prevOverflow = document.body.style.overflow;
@@ -250,7 +279,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       document.body.style.overflow = prevOverflow;
       (moreButtonRef.current ?? previouslyFocused)?.focus?.();
     };
-  }, [moreOpen, setMoreOpen]);
+  }, [moreOpen, isNativeApp, setMoreOpen]);
 
   const moreActive = MORE_TABS.includes(currentTab);
 
@@ -302,9 +331,25 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             )}
 
+            {isNativeApp && (
+              <button
+                ref={moreButtonRef}
+                type="button"
+                className="cv-top-more md-sl"
+                data-active={moreActive || moreOpen ? "true" : "false"}
+                aria-haspopup="dialog"
+                aria-expanded={moreOpen}
+                aria-label={vi ? "Thêm mục khác, tài khoản và ngôn ngữ" : "More pages, account and language"}
+                title={vi ? "Thêm" : "More"}
+                onClick={() => setMoreOpen(!moreOpen)}
+              >
+                <LayoutGrid size={20} aria-hidden="true" />
+              </button>
+            )}
+
             <button
               type="button"
-              className="language-switch md-sl"
+              className="language-switch language-switch--top md-sl"
               onClick={() => setLanguage(vi ? "en" : "vi")}
               aria-label={vi ? "Switch to English" : "Chuyển sang tiếng Việt"}
             >
@@ -363,6 +408,62 @@ export const Navbar: React.FC<NavbarProps> = ({
       </header>
 
       {/* Mobile bottom navigation bar */}
+      {isNativeApp ? (
+        /* App: floating dock — 4 destinations in a Liquid Glass pill + detached LUMI voice orb */
+        <nav
+          className="mobile-bottom-nav cv-dock"
+          aria-label={vi ? "Điều hướng chính" : "Main navigation"}
+        >
+          <LayoutGroup id="kaio-dock">
+            <div className="cv-dock__pill">
+              {bottomItems.map((item) => {
+                const active = currentTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="cv-dock__item"
+                    data-active={active ? "true" : "false"}
+                    aria-current={active ? "page" : undefined}
+                    aria-label={item.label}
+                    title={item.label}
+                    onClick={() => {
+                      if (item.id !== currentTab) kaioHaptics.selection();
+                      navigate(item.id, { fromBottomNav: true });
+                    }}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="kaio-dock-active-pill"
+                        className="cv-dock__active-pill"
+                        aria-hidden="true"
+                        transition={reducedMotion ? KAIO_INSTANT_TRANSITION : KAIO_SPRINGS.liquidPill}
+                      />
+                    )}
+                    <item.icon size={22} strokeWidth={active ? 2.3 : 2} aria-hidden="true" />
+                    <span className="cv-dock__label" aria-hidden="true">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
+          <KaioVoiceOrb>
+            <button
+              type="button"
+              className="cv-dock__ai"
+              onClick={() => {
+                kaioHaptics.action();
+                onOpenAssistant();
+              }}
+              aria-label={vi ? "Mở Đom đóm LUMI — Trợ lý hướng nghiệp AI" : "Open Firefly LUMI — AI career guide"}
+              title={vi ? "Đom đóm LUMI" : "Firefly LUMI"}
+            >
+              <img src="/avatar-lumi.webp" alt="" width={44} height={44} />
+              <span className="cv-dock__ai-dot" aria-hidden="true" />
+            </button>
+          </KaioVoiceOrb>
+        </nav>
+      ) : (
       <nav
         className="mobile-bottom-nav"
         aria-label={vi ? "Điều hướng chính" : "Main navigation"}
@@ -377,7 +478,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 className="md-navbar__item"
                 data-active={active ? "true" : "false"}
                 aria-current={active ? "page" : undefined}
-                onClick={() => navigate(item.id)}
+                onClick={() => navigate(item.id, { fromBottomNav: true })}
               >
                 <span className="md-nav__pill">
                   <item.icon size={22} aria-hidden="true" />
@@ -403,125 +504,299 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
         </div>
       </nav>
+      )}
 
       {/* Mobile "More" bottom sheet */}
-      {moreOpen && (
-        <div className="more-sheet-root">
-          <div className="more-sheet-scrim" onClick={() => setMoreOpen(false)} aria-hidden="true" />
-          <div
-            ref={sheetRef}
-            className="more-sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="more-sheet-title"
-            tabIndex={-1}
-          >
-            <span className="more-sheet__handle" aria-hidden="true" />
-            <h2 id="more-sheet-title" className="more-sheet__title">
-              {vi ? "Thêm" : "More"}
-            </h2>
-            {user ? (
-              <div className="more-sheet__account-card">
-                <div className="more-sheet__account-head">
-                  <span className="more-sheet__avatar" aria-hidden="true">
-                    {userInitial}
-                  </span>
-                  <div className="more-sheet__text">
-                    <strong className="truncate">{user.email}</strong>
-                    <small>
-                      {vi ? "Đang đồng bộ trên Supabase" : "Syncing via Supabase"}
-                    </small>
-                  </div>
-                </div>
-                <div className="more-sheet__account-actions">
-                  <button
-                    type="button"
-                    className="more-sheet__pill more-sheet__pill--primary"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      openAccountModal();
-                    }}
-                  >
-                    <UserRound size={16} aria-hidden="true" />
-                    <span>{vi ? "Quản lý / Xóa tài khoản" : "Manage / Delete"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="more-sheet__pill"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      logout();
-                    }}
-                  >
-                    <LogOut size={16} aria-hidden="true" />
-                    <span>{vi ? "Đăng xuất" : "Sign out"}</span>
-                  </button>
+      {isNativeApp ? (
+        <KaioBottomSheet
+          open={moreOpen}
+          onClose={() => setMoreOpen(false)}
+          title={vi ? "Thêm" : "More"}
+          titleId="more-sheet-title"
+        >
+          {user ? (
+            <div className="more-sheet__account-card">
+              <div className="more-sheet__account-head">
+                <span className="more-sheet__avatar" aria-hidden="true">
+                  {userInitial}
+                </span>
+                <div className="more-sheet__text">
+                  <strong className="truncate">{user.email}</strong>
+                  <small>
+                    {vi ? "Đang đồng bộ trên Supabase" : "Syncing via Supabase"}
+                  </small>
                 </div>
               </div>
-            ) : (
-              <button
-                type="button"
-                className="more-sheet__item more-sheet__item--account"
-                onClick={() => {
-                  setMoreOpen(false);
-                  openAuthModal("login");
-                }}
-              >
-                <span className="more-sheet__badge" aria-hidden="true">
-                  <UserRound size={20} />
-                </span>
-                <span className="more-sheet__text">
-                  <strong>{vi ? "Đăng nhập / Đăng ký" : "Sign in / Sign up"}</strong>
-                  <small>
-                    {vi
-                      ? "Đồng bộ hồ sơ & phiếu đăng ký Web ↔ Android"
-                      : "Sync your profile & registrations across devices"}
-                  </small>
-                </span>
-              </button>
-            )}
-            <hr className="more-sheet__divider" />
-            <ul className="more-sheet__list">
-              {sheetItems.map((item) => (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className="more-sheet__item"
-                    aria-current={currentTab === item.id ? "page" : undefined}
-                    onClick={() => navigate(item.id)}
-                  >
-                    <span className="more-sheet__badge" aria-hidden="true">
-                      <item.icon size={20} />
-                    </span>
-                    <span className="more-sheet__text">
-                      <strong>{item.label}</strong>
-                      <small>{item.subtitle}</small>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <hr className="more-sheet__divider" />
+              <div className="more-sheet__account-actions">
+                <button
+                  type="button"
+                  className="more-sheet__pill more-sheet__pill--primary"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    openAccountModal();
+                  }}
+                >
+                  <UserRound size={16} aria-hidden="true" />
+                  <span>{vi ? "Quản lý / Xóa tài khoản" : "Manage / Delete"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="more-sheet__pill"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    logout();
+                  }}
+                >
+                  <LogOut size={16} aria-hidden="true" />
+                  <span>{vi ? "Đăng xuất" : "Sign out"}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
             <button
               type="button"
-              className="more-sheet__item more-sheet__item--ai"
+              className="more-sheet__item more-sheet__item--account"
               onClick={() => {
                 setMoreOpen(false);
-                onOpenAssistant();
+                openAuthModal("login");
               }}
             >
-              <span className="more-sheet__badge overflow-hidden bg-[#DFF2EC] border border-[#E9B949]" aria-hidden="true">
-                <img src="/avatar-lumi.webp" alt="" className="w-full h-full object-cover" />
+              <span className="more-sheet__badge" aria-hidden="true">
+                <UserRound size={20} />
               </span>
               <span className="more-sheet__text">
-                <strong>{vi ? "Đom đóm LUMI" : "Ask Firefly LUMI"}</strong>
+                <strong>{vi ? "Đăng nhập / Đăng ký" : "Sign in / Sign up"}</strong>
                 <small>
-                  {vi ? "Trợ lý AI gợi mở & cung cấp thông tin hướng nghiệp" : "AI assistant for career exploration & info"}
+                  {vi
+                    ? "Đồng bộ hồ sơ & phiếu đăng ký Web ↔ Android"
+                    : "Sync your profile & registrations across devices"}
                 </small>
               </span>
             </button>
+          )}
+          <button
+            type="button"
+            className="more-sheet__item more-sheet__item--lang"
+            onClick={() => {
+              kaioHaptics.selection();
+              setLanguage(vi ? "en" : "vi");
+            }}
+            aria-label={vi ? "Ngôn ngữ: Tiếng Việt. Chuyển sang English" : "Language: English. Switch to Tiếng Việt"}
+          >
+            <span className="more-sheet__badge" aria-hidden="true">
+              <Globe size={20} />
+            </span>
+            <span className="more-sheet__text">
+              <strong>{vi ? "Ngôn ngữ" : "Language"}</strong>
+              <small>{vi ? "Tiếng Việt · chạm để chuyển sang English" : "English · tap to switch to Tiếng Việt"}</small>
+            </span>
+            <span className="more-sheet__trailing" aria-hidden="true">{vi ? "VI" : "EN"}</span>
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={glassEnabled}
+            className="more-sheet__item more-sheet__item--glass"
+            onClick={() => {
+              const next = !glassEnabled;
+              kaioHaptics.selection();
+              setKaioGlassEnabled(next);
+            }}
+            aria-label={
+              vi
+                ? `Hiệu ứng kính mờ: ${glassEnabled ? "Đang bật" : "Đang tắt"}`
+                : `Liquid Glass effect: ${glassEnabled ? "On" : "Off"}`
+            }
+          >
+            <span className="more-sheet__badge" aria-hidden="true">
+              <Sparkles size={20} />
+            </span>
+            <span className="more-sheet__text">
+              <strong>{vi ? "Hiệu ứng kính mờ" : "Liquid Glass"}</strong>
+              <small>
+                {vi
+                  ? glassEnabled
+                    ? "Đang bật · kính trong suốt & nền sáng dịu"
+                    : "Đang tắt · bề mặt đặc độ tương phản cao"
+                  : glassEnabled
+                    ? "On · translucent glass & daylight backdrop"
+                    : "Off · solid high-clarity surfaces"}
+              </small>
+            </span>
+            <span
+              className={`more-sheet__trailing ${
+                glassEnabled ? "!bg-[var(--md-sys-color-primary)] !text-white" : ""
+              }`}
+              aria-hidden="true"
+            >
+              {glassEnabled ? (vi ? "BẬT" : "ON") : (vi ? "TẮT" : "OFF")}
+            </span>
+          </button>
+          <hr className="more-sheet__divider" />
+          <ul className="more-sheet__list">
+            {sheetItems.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className="more-sheet__item"
+                  aria-current={currentTab === item.id ? "page" : undefined}
+                  onClick={() => {
+                    kaioHaptics.selection();
+                    navigate(item.id);
+                  }}
+                >
+                  <span className="more-sheet__badge" aria-hidden="true">
+                    <item.icon size={20} />
+                  </span>
+                  <span className="more-sheet__text">
+                    <strong>{item.label}</strong>
+                    <small>{item.subtitle}</small>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <hr className="more-sheet__divider" />
+          <button
+            type="button"
+            className="more-sheet__item more-sheet__item--ai"
+            onClick={() => {
+              kaioHaptics.action();
+              setMoreOpen(false);
+              onOpenAssistant();
+            }}
+          >
+            <span className="more-sheet__badge overflow-hidden bg-[#DFF2EC] border border-[#E9B949]" aria-hidden="true">
+              <img src="/avatar-lumi.webp" alt="" className="w-full h-full object-cover" />
+            </span>
+            <span className="more-sheet__text">
+              <strong>{vi ? "Đom đóm LUMI" : "Ask Firefly LUMI"}</strong>
+              <small>
+                {vi ? "Trợ lý AI gợi mở & cung cấp thông tin hướng nghiệp" : "AI assistant for career exploration & info"}
+              </small>
+            </span>
+          </button>
+          <p className="more-sheet__note">{t.footer.disclaimer}</p>
+        </KaioBottomSheet>
+      ) : (
+        moreOpen && (
+          <div className="more-sheet-root">
+            <div className="more-sheet-scrim" onClick={() => setMoreOpen(false)} aria-hidden="true" />
+            <div
+              ref={sheetRef}
+              className="more-sheet"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="more-sheet-title"
+              tabIndex={-1}
+            >
+              <span className="more-sheet__handle" aria-hidden="true" />
+              <h2 id="more-sheet-title" className="more-sheet__title">
+                {vi ? "Thêm" : "More"}
+              </h2>
+              {user ? (
+                <div className="more-sheet__account-card">
+                  <div className="more-sheet__account-head">
+                    <span className="more-sheet__avatar" aria-hidden="true">
+                      {userInitial}
+                    </span>
+                    <div className="more-sheet__text">
+                      <strong className="truncate">{user.email}</strong>
+                      <small>
+                        {vi ? "Đang đồng bộ trên Supabase" : "Syncing via Supabase"}
+                      </small>
+                    </div>
+                  </div>
+                  <div className="more-sheet__account-actions">
+                    <button
+                      type="button"
+                      className="more-sheet__pill more-sheet__pill--primary"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        openAccountModal();
+                      }}
+                    >
+                      <UserRound size={16} aria-hidden="true" />
+                      <span>{vi ? "Quản lý / Xóa tài khoản" : "Manage / Delete"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="more-sheet__pill"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        logout();
+                      }}
+                    >
+                      <LogOut size={16} aria-hidden="true" />
+                      <span>{vi ? "Đăng xuất" : "Sign out"}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="more-sheet__item more-sheet__item--account"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    openAuthModal("login");
+                  }}
+                >
+                  <span className="more-sheet__badge" aria-hidden="true">
+                    <UserRound size={20} />
+                  </span>
+                  <span className="more-sheet__text">
+                    <strong>{vi ? "Đăng nhập / Đăng ký" : "Sign in / Sign up"}</strong>
+                    <small>
+                      {vi
+                        ? "Đồng bộ hồ sơ & phiếu đăng ký Web ↔ Android"
+                        : "Sync your profile & registrations across devices"}
+                    </small>
+                  </span>
+                </button>
+              )}
+              <hr className="more-sheet__divider" />
+              <ul className="more-sheet__list">
+                {sheetItems.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className="more-sheet__item"
+                      aria-current={currentTab === item.id ? "page" : undefined}
+                      onClick={() => navigate(item.id)}
+                    >
+                      <span className="more-sheet__badge" aria-hidden="true">
+                        <item.icon size={20} />
+                      </span>
+                      <span className="more-sheet__text">
+                        <strong>{item.label}</strong>
+                        <small>{item.subtitle}</small>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <hr className="more-sheet__divider" />
+              <button
+                type="button"
+                className="more-sheet__item more-sheet__item--ai"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onOpenAssistant();
+                }}
+              >
+                <span className="more-sheet__badge overflow-hidden bg-[#DFF2EC] border border-[#E9B949]" aria-hidden="true">
+                  <img src="/avatar-lumi.webp" alt="" className="w-full h-full object-cover" />
+                </span>
+                <span className="more-sheet__text">
+                  <strong>{vi ? "Đom đóm LUMI" : "Ask Firefly LUMI"}</strong>
+                  <small>
+                    {vi ? "Trợ lý AI gợi mở & cung cấp thông tin hướng nghiệp" : "AI assistant for career exploration & info"}
+                  </small>
+                </span>
+              </button>
+            </div>
           </div>
-        </div>
+        )
       )}
     </>
   );

@@ -95,6 +95,7 @@ export type AdmissionExamMethod =
   | 'HSA'
   | 'DGNL_HCM'
   | 'SPT'
+  | 'VSAT'
   | 'COMBINED'
   | 'OTHER';
 
@@ -446,7 +447,7 @@ export interface AdmissionCoverage {
     officialRecords: number;
     referenceRecords: number;
     unknownScaleRecords: number;
-    status: 'published' | 'criteria_based';
+    status: 'published' | 'criteria_based' | 'not_published';
     sources: string[];
   }[];
 }

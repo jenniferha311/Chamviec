@@ -1,4 +1,3 @@
-import { Capacitor } from '@capacitor/core';
 import { authFetch } from '../utils/authSession';
 import React, { useState, useEffect } from 'react';
 import {
@@ -18,6 +17,9 @@ import { exportProfileToJson, loadStudentProfile, normalizeGrade, saveStudentPro
 import { getTestAttemptKey } from '../utils/testAttempt';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useAuth } from './AuthContext';
+import { isNativeCapacitorApp } from '../utils/capacitorBridge';
+import { kaioHaptics } from '../utils/kaioHaptics';
+import { KaioCelebrationBurst, KaioCheckmarkDraw, useKaioToast } from './kaio';
 
 interface ProfileViewProps {
   profile: StudentProfile;
@@ -35,8 +37,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 }) => {
   const { t, language } = useLanguage();
   const { user, openAuthModal } = useAuth();
+  const { showToast } = useKaioToast();
   const vi = language === 'vi';
-  const isNativeApp = Capacitor.isNativePlatform();
+  const [isNativeApp] = useState(() => isNativeCapacitorApp());
+  const [justCompletedRiasec, setJustCompletedRiasec] = useState(false);
   const [activeTab, setActiveTab] = useState<'riasec' | 'profile'>('riasec');
   const [questionAnswers, setQuestionAnswers] = useState<Record<string, { rating: number; hasTried: boolean }>>(() => {
     // Restore past answers if saved
@@ -139,10 +143,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   const handleAnswerQuestion = (qId: string, code: RiasecCode, rating: number, hasTried: boolean) => {
+    const prevCount = Object.keys(questionAnswers).length;
     const nextAnswers = {
       ...questionAnswers,
       [qId]: { rating, hasTried }
     };
+    const nextCount = Object.keys(nextAnswers).length;
     setQuestionAnswers(nextAnswers);
     try {
       localStorage.setItem('cham_viec_riasec_answers', JSON.stringify(nextAnswers));
@@ -162,11 +168,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     const updatedProfile = {
       ...profile,
       riasecScores: newScores,
-      riasecAnswerCount: Object.keys(nextAnswers).length
+      riasecAnswerCount: nextCount
     };
     setProfile(updatedProfile);
     saveStudentProfile(updatedProfile);
     showSavedIndicator();
+
+    if (isNativeApp) {
+      kaioHaptics.selection();
+      if (prevCount < RIASEC_QUESTIONS.length && nextCount === RIASEC_QUESTIONS.length) {
+        setJustCompletedRiasec(true);
+        kaioHaptics.action();
+        showToast(
+          vi
+            ? 'Tuyệt vời! Em đã hoàn thành 24 câu trắc nghiệm RIASEC'
+            : 'Awesome! You completed all 24 RIASEC questions',
+          { icon: <Check className="w-4 h-4" /> }
+        );
+      }
+    }
   };
 
   const handleSubmitCompleteTest = async () => {
@@ -199,11 +219,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       setProfile(updated);
       saveStudentProfile(updated);
       fetchQuota();
+      if (isNativeApp) {
+        kaioHaptics.action();
+        showToast(
+          vi ? 'Đã lưu kết quả RIASEC · Đang mở gợi ý nghề' : 'RIASEC results saved · Opening matches',
+          { icon: <Check className="w-4 h-4" /> }
+        );
+      }
       onGoToRecommendations();
     } catch (e) {
       const updated = { ...profile, riasecScores: newScores, riasecAnswerCount: RIASEC_QUESTIONS.length };
       setProfile(updated);
       saveStudentProfile(updated);
+      if (isNativeApp) {
+        kaioHaptics.action();
+        showToast(
+          vi ? 'Đã lưu kết quả RIASEC · Đang mở gợi ý nghề' : 'RIASEC results saved · Opening matches',
+          { icon: <Check className="w-4 h-4" /> }
+        );
+      }
       onGoToRecommendations();
     } finally {
       setIsSubmittingAttempt(false);
@@ -222,6 +256,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       const clean = {...profile,riasecScores:{R:0,I:0,A:0,S:0,E:0,C:0},riasecAnswerCount:0};
       setProfile(clean);
       setQuestionAnswers({});
+      setJustCompletedRiasec(false);
       localStorage.removeItem('cham_viec_riasec_answers');
       sessionStorage.removeItem('cham_viec_test_idem_key');
     }
@@ -277,7 +312,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             type="button"
             role="tab"
             aria-selected={activeTab === 'riasec'}
-            onClick={() => setActiveTab('riasec')}
+            onClick={() => {
+              if (isNativeApp && activeTab !== 'riasec') kaioHaptics.selection();
+              setActiveTab('riasec');
+            }}
             className={tabBtn(activeTab === 'riasec')}
           >
             {vi ? 'Trắc nghiệm RIASEC 24 câu' : 'RIASEC 24-question test'}
@@ -286,7 +324,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             type="button"
             role="tab"
             aria-selected={activeTab === 'profile'}
-            onClick={() => setActiveTab('profile')}
+            onClick={() => {
+              if (isNativeApp && activeTab !== 'profile') kaioHaptics.selection();
+              setActiveTab('profile');
+            }}
             className={tabBtn(activeTab === 'profile')}
           >
             {vi ? 'Hồ sơ & Nguyện vọng' : 'Profile & Goals'}
@@ -398,8 +439,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] text-xs text-[var(--md-sys-color-on-surface-variant)]">
             <span className="flex items-center gap-2 min-w-0">
               <Cloud className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" aria-hidden="true" />
-              <span className="truncate">
-                {vi ? 'Đăng nhập để đồng bộ hồ sơ trên Web & Android' : 'Sign in to sync profile across Web & Android'}
+              <span className={isNativeApp ? 'leading-snug' : 'truncate'}>
+                {isNativeApp
+                  ? vi
+                    ? 'Lưu & đồng bộ đám mây'
+                    : 'Cloud profile sync'
+                  : vi
+                    ? 'Đăng nhập để đồng bộ hồ sơ trên Web & Android'
+                    : 'Sign in to sync profile across Web & Android'}
               </span>
             </span>
             <button
@@ -430,10 +477,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           {/* Top RIASEC Summary Card (when all answered) */}
           {answeredCount === RIASEC_QUESTIONS.length && profile.riasecAnswerCount === RIASEC_QUESTIONS.length && (
             <div className="cv-tonal-card p-5 sm:p-6 space-y-4">
-              <h2 className="cv-heading text-lg flex items-center gap-2">
-                <BarChart3 className="w-5 h-5 text-[var(--md-sys-color-primary)]" aria-hidden="true" />
-                <span>{t.riasec.resultsTitle}</span>
-              </h2>
+              <div className="flex items-center gap-3">
+                {isNativeApp && (
+                  <KaioCelebrationBurst active={justCompletedRiasec}>
+                    <KaioCheckmarkDraw size={38} />
+                  </KaioCelebrationBurst>
+                )}
+                <h2 className="cv-heading text-lg flex items-center gap-2">
+                  <BarChart3 className="w-5 h-5 text-[var(--md-sys-color-primary)]" aria-hidden="true" />
+                  <span>{t.riasec.resultsTitle}</span>
+                </h2>
+              </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                 {sortedRiasec.map((code) => {
@@ -530,6 +584,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   type="button"
                   aria-pressed={active}
                   onClick={() => {
+                    if (isNativeApp) kaioHaptics.selection();
                     setShowAllQuestions(false);
                     setActiveGroup(code);
                   }}
@@ -630,7 +685,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <button
                   type="button"
                   disabled={activeGroup === GROUP_ORDER[0]}
-                  onClick={() => setActiveGroup(GROUP_ORDER[Math.max(0, GROUP_ORDER.indexOf(activeGroup) - 1)])}
+                  onClick={() => {
+                    if (isNativeApp) kaioHaptics.selection();
+                    setActiveGroup(GROUP_ORDER[Math.max(0, GROUP_ORDER.indexOf(activeGroup) - 1)]);
+                  }}
                   className="cv-btn cv-btn--outlined min-h-[44px] disabled:opacity-40"
                 >
                   {vi ? 'Nhóm trước' : 'Previous group'}
@@ -638,7 +696,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <button
                   type="button"
                   disabled={activeGroup === GROUP_ORDER[GROUP_ORDER.length - 1]}
-                  onClick={() => setActiveGroup(GROUP_ORDER[Math.min(GROUP_ORDER.length - 1, GROUP_ORDER.indexOf(activeGroup) + 1)])}
+                  onClick={() => {
+                    if (isNativeApp) kaioHaptics.selection();
+                    setActiveGroup(GROUP_ORDER[Math.min(GROUP_ORDER.length - 1, GROUP_ORDER.indexOf(activeGroup) + 1)]);
+                  }}
                   className="cv-btn cv-btn--filled min-h-[44px] disabled:opacity-40"
                 >
                   <span>{vi ? 'Nhóm tiếp theo' : 'Next group'}</span>
@@ -648,7 +709,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             )}
             <button
               type="button"
-              onClick={() => setShowAllQuestions((v) => !v)}
+              onClick={() => {
+                if (isNativeApp) kaioHaptics.selection();
+                setShowAllQuestions((v) => !v);
+              }}
               className="w-full min-h-[44px] text-sm font-medium text-[var(--md-sys-color-on-surface-variant)] underline underline-offset-2"
             >
               {showAllQuestions
@@ -659,6 +723,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           {/* Bottom Next Step Trigger */}
           <div className="cv-tonal-card p-5 space-y-3">
+            {isNativeApp && answeredCount === RIASEC_QUESTIONS.length && (
+              <div className="flex items-center gap-3 pb-1">
+                <KaioCelebrationBurst active={justCompletedRiasec}>
+                  <KaioCheckmarkDraw size={40} />
+                </KaioCelebrationBurst>
+                <div>
+                  <div className="font-bold text-sm text-[var(--md-sys-color-ink)]">
+                    {vi ? 'Hoàn thành 24/24 câu trắc nghiệm RIASEC!' : 'Completed 24/24 RIASEC questions!'}
+                  </div>
+                  <div className="text-xs text-[var(--md-sys-color-on-surface-variant)]">
+                    {vi ? 'Nhấn bên dưới để xem danh sách nghề phù hợp nhất.' : 'Tap below to explore your best-fit careers.'}
+                  </div>
+                </div>
+              </div>
+            )}
             <p className="text-sm text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
               {vi ? 'Lần làm bài đầu tiên miễn phí 100%. Đổi ngôn ngữ giữa chừng không làm mất câu trả lời.' : 'First assessment is 100% free. Switching languages will not affect your answers.'}
             </p>

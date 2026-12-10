@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ExternalLink,
@@ -37,7 +37,7 @@ import {
 } from '../utils/admissionData.ts';
 import { useCatalogVersion } from '../utils/catalog.ts';
 import { useLanguage } from '../i18n/LanguageContext.tsx';
-import { localizeMajorName, localizeOwnership } from '../utils/i18nData.ts';
+import { localizeMajorName, localizeOwnership, localizeRegion } from '../utils/i18nData.ts';
 
 const CONTROL_CLASS =
   'min-h-[48px] w-full rounded-2xl border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface-container-lowest)] px-3.5 text-sm font-medium text-[var(--md-sys-color-on-surface)]';
@@ -71,12 +71,15 @@ export function UniversityProgramDirectory({
     category: 'all',
     canonicalMajorId: initialCanonicalMajorId || 'all',
     ownershipType: 'all',
+    region: 'all',
     province: 'all',
     kinds: [],
     searchQuery: '',
   });
   const [page, setPage] = useState(0);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
+
+  const deferredSearchQuery = useDeferredValue(filters.searchQuery || '');
 
   // Sync external canonical major filter if passed
   useEffect(() => {
@@ -97,20 +100,38 @@ export function UniversityProgramDirectory({
     return years;
   }, [catalogVersion]);
 
-  // Dynamic campus provinces strictly from program.campus (never blindly guessing HQ)
+  const uniById = useMemo(
+    () => new Map(UNIVERSITIES_DATA.map((u) => [u.id, u])),
+    [catalogVersion],
+  );
+
+  // Dynamic campus provinces strictly from program.campus filtered by selected region (never blindly guessing HQ)
   const campusProvinceMeta = useMemo(() => {
     const provinces = new Set<string>();
-    let hasUnknown = false;
+    let hasUnknownRegion = false;
+    let hasUnknownProvinceInRegion = false;
     for (const p of UNIVERSITY_PROGRAMS) {
       const loc = resolveProgramCampusLocation(p);
-      if (loc.province) provinces.add(loc.province);
-      else hasUnknown = true;
+      if (loc.isUnknown) {
+        hasUnknownRegion = true;
+      }
+      const matchesRegion =
+        !filters.region ||
+        filters.region === 'all' ||
+        (filters.region === UNKNOWN_LOCATION_KEY
+          ? loc.isUnknown
+          : loc.region === filters.region);
+      if (matchesRegion) {
+        if (loc.province) provinces.add(loc.province);
+        else hasUnknownProvinceInRegion = true;
+      }
     }
     return {
       provinces: Array.from(provinces).sort((a, b) => a.localeCompare(b, 'vi')),
-      hasUnknown,
+      hasUnknownRegion,
+      hasUnknownProvinceInRegion,
     };
-  }, [catalogVersion]);
+  }, [filters.region, catalogVersion]);
 
   // Dynamic canonical majors filtered by selected category
   const availableMajors = useMemo(
@@ -118,14 +139,30 @@ export function UniversityProgramDirectory({
     [filters.category, catalogVersion],
   );
 
-  // Dynamic university list sorted alphabetically
-  const sortedUniversities = useMemo(
-    () =>
-      [...UNIVERSITIES_DATA].sort((a, b) =>
-        a.officialName.localeCompare(b.officialName, 'vi'),
-      ),
-    [catalogVersion],
-  );
+  // Dynamic university list filtered by active region/province & grouped by region
+  const sortedUniversities = useMemo(() => {
+    const regionFilter = filters.region;
+    const provinceFilter = filters.province;
+    return UNIVERSITIES_DATA.filter((u) => {
+      if (regionFilter && regionFilter !== 'all' && regionFilter !== UNKNOWN_LOCATION_KEY) {
+        if (u.region !== regionFilter) return false;
+      }
+      if (provinceFilter && provinceFilter !== 'all' && provinceFilter !== UNKNOWN_LOCATION_KEY) {
+        if (u.province !== provinceFilter) return false;
+      }
+      return true;
+    }).sort((a, b) => a.officialName.localeCompare(b.officialName, 'vi'));
+  }, [filters.region, filters.province, catalogVersion]);
+
+  const groupedUniversities = useMemo(() => {
+    const regions = ['Miền Bắc', 'Miền Trung', 'Miền Nam'] as const;
+    return regions
+      .map((region) => ({
+        region,
+        items: sortedUniversities.filter((u) => u.region === region),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [sortedUniversities]);
 
   // Auto-prune invalid child filters when parent group or catalog changes
   useEffect(() => {
@@ -133,7 +170,7 @@ export function UniversityProgramDirectory({
       const pruned = pruneInvalidChildFilters(prev, {
         validMajorIds: availableMajors.map((m) => m.id),
         validProvinces: campusProvinceMeta.provinces,
-        validUniversityIds: UNIVERSITIES_DATA.map((u) => u.id),
+        validUniversityIds: sortedUniversities.map((u) => u.id),
       });
       if (
         pruned.canonicalMajorId === prev.canonicalMajorId &&
@@ -144,7 +181,7 @@ export function UniversityProgramDirectory({
       }
       return pruned;
     });
-  }, [availableMajors, campusProvinceMeta.provinces, catalogVersion]);
+  }, [availableMajors, campusProvinceMeta.provinces, sortedUniversities, catalogVersion]);
 
   // Reset pagination whenever any filter or catalog version changes
   useEffect(() => {
@@ -157,12 +194,15 @@ export function UniversityProgramDirectory({
   );
 
   const rows = useMemo(() => {
-    return filterUniversityPrograms(UNIVERSITY_PROGRAMS, UNIVERSITIES_DATA, filters).sort(
+    return filterUniversityPrograms(UNIVERSITY_PROGRAMS, UNIVERSITIES_DATA, {
+      ...filters,
+      searchQuery: deferredSearchQuery,
+    }).sort(
       (a, b) =>
         a.universityId.localeCompare(b.universityId) ||
         a.name.localeCompare(b.name, 'vi'),
     );
-  }, [filters, catalogVersion]);
+  }, [filters, deferredSearchQuery, catalogVersion]);
 
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const currentPage = Math.min(page, pages - 1);
@@ -185,6 +225,7 @@ export function UniversityProgramDirectory({
       category: 'all',
       canonicalMajorId: 'all',
       ownershipType: 'all',
+      region: 'all',
       province: 'all',
       kinds: [],
       searchQuery: '',
@@ -245,6 +286,18 @@ export function UniversityProgramDirectory({
         id: 'type',
         label: `${vi ? 'Loại hình' : 'Type'}: ${localizeOwnership(filters.ownershipType, language)}`,
         onRemove: () => setFilters((p) => ({ ...p, ownershipType: 'all' })),
+      });
+    }
+    if (filters.region && filters.region !== 'all') {
+      chips.push({
+        id: 'region',
+        label: `${vi ? 'Khu vực' : 'Region'}: ${
+          filters.region === UNKNOWN_LOCATION_KEY
+            ? t.admissions.unknownLocation
+            : localizeRegion(filters.region, language)
+        }`,
+        onRemove: () =>
+          setFilters((p) => ({ ...p, region: 'all', province: 'all' })),
       });
     }
     if (filters.province && filters.province !== 'all') {
@@ -380,13 +433,20 @@ export function UniversityProgramDirectory({
             >
               <option value="all">
                 {vi
-                  ? `Tất cả ${UNIVERSITIES_DATA.length} trường`
-                  : `All ${UNIVERSITIES_DATA.length} universities`}
+                  ? `Tất cả ${sortedUniversities.length} trường`
+                  : `All ${sortedUniversities.length} universities`}
               </option>
-              {sortedUniversities.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.officialName} ({u.institutionCode})
-                </option>
+              {groupedUniversities.map((group) => (
+                <optgroup
+                  key={group.region}
+                  label={`${localizeRegion(group.region, language)} (${group.items.length})`}
+                >
+                  {group.items.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.officialName} ({u.institutionCode})
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
 
@@ -459,6 +519,32 @@ export function UniversityProgramDirectory({
               <option value="Quốc tế">{t.admissions.typeInternational}</option>
             </select>
 
+            {/* Region (narrows campus provinces & universities) */}
+            <select
+              aria-label={vi ? 'Lọc theo khu vực cơ sở' : 'Filter by campus region'}
+              value={filters.region || 'all'}
+              onChange={(e) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  region: e.target.value,
+                  province: 'all',
+                }))
+              }
+              className={CONTROL_CLASS}
+            >
+              <option value="all">
+                {vi ? 'Khu vực cơ sở: Toàn quốc' : 'Campus region: Nationwide'}
+              </option>
+              <option value="Miền Bắc">{vi ? 'Miền Bắc' : 'Northern Vietnam'}</option>
+              <option value="Miền Trung">{vi ? 'Miền Trung' : 'Central Vietnam'}</option>
+              <option value="Miền Nam">{vi ? 'Miền Nam' : 'Southern Vietnam'}</option>
+              {campusProvinceMeta.hasUnknownRegion && (
+                <option value={UNKNOWN_LOCATION_KEY}>
+                  {vi ? 'Chưa rõ khu vực / Nhiều cơ sở' : 'Unspecified / Multi-campus'}
+                </option>
+              )}
+            </select>
+
             {/* Campus Location (only real campus data; missing explicitly labeled Chưa rõ) */}
             <select
               aria-label={vi ? 'Lọc theo cơ sở / địa điểm' : 'Filter by campus location'}
@@ -476,7 +562,7 @@ export function UniversityProgramDirectory({
                   {prov}
                 </option>
               ))}
-              {campusProvinceMeta.hasUnknown && (
+              {campusProvinceMeta.hasUnknownProvinceInRegion && (
                 <option value={UNKNOWN_LOCATION_KEY}>
                   {vi ? 'Chưa rõ cơ sở / Nhiều cơ sở' : 'Not specified / Multi-campus'}
                 </option>
@@ -590,7 +676,7 @@ export function UniversityProgramDirectory({
       {visibleRows.length > 0 ? (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {visibleRows.map((p) => {
-            const uni = UNIVERSITIES_DATA.find((u) => u.id === p.universityId);
+            const uni = uniById.get(p.universityId);
             const mapping = mapProgramToCanonicalMajor(p);
             const canonicalMajor = mapping.canonicalMajorId
               ? getCanonicalMajorById(mapping.canonicalMajorId)
@@ -725,22 +811,28 @@ export function UniversityProgramDirectory({
 
 export function AdmissionsCoverage() {
   const { language } = useLanguage();
-  useCatalogVersion();
+  const catalogVersion = useCatalogVersion();
   const vi = language === 'vi';
+  const uniById = useMemo(
+    () => new Map(UNIVERSITIES_DATA.map((u) => [u.id, u])),
+    [catalogVersion],
+  );
   if (!ADMISSION_COVERAGE.length) return null;
   return (
     <details className="cv-surface-card min-w-0 p-4 text-sm">
       <summary className="flex min-h-[44px] cursor-pointer items-center font-bold text-[var(--md-sys-color-ink)]">
-        {vi ? 'Phạm vi cập nhật & nguồn dữ liệu' : 'Coverage & data sources'}
+        {vi
+          ? `Phạm vi cập nhật & nguồn dữ liệu (${ADMISSION_COVERAGE.length} trường)`
+          : `Coverage & data sources (${ADMISSION_COVERAGE.length} universities)`}
       </summary>
       <p className="mt-3 text-xs leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
         {vi
           ? 'Số dưới đây là bản ghi theo năm, phương thức và tổ hợp, không phải số ngành duy nhất. Nguồn tổng hợp được giữ riêng với dữ liệu đã đối chiếu văn bản của trường. Bản ghi chưa rõ thang điểm hoặc điểm sàn không được dùng cho bộ lọc điểm THPT dự kiến.'
           : 'Counts represent year/method/combination records, not unique majors. References are distinguished from university-verified records. Records with an unconfirmed scale or floor scores are excluded from the estimated THPT score filter.'}
       </p>
-      <div className="mt-3 max-w-full overflow-x-auto">
+      <div className="mt-3 max-h-[400px] max-w-full overflow-auto rounded-xl border border-[var(--md-sys-color-outline-variant)]">
         <table className="w-full min-w-[420px] text-left text-xs">
-          <thead>
+          <thead className="sticky top-0 z-10 bg-[var(--md-sys-color-surface)]">
             <tr className="border-b border-[var(--md-sys-color-outline-variant)]">
               <th className="p-2">{vi ? 'Trường' : 'University'}</th>
               {ADMISSION_YEARS.map((y) => (
@@ -751,43 +843,50 @@ export function AdmissionsCoverage() {
             </tr>
           </thead>
           <tbody>
-            {ADMISSION_COVERAGE.map((c) => (
-              <tr
-                key={c.id}
-                className="border-b border-[var(--md-sys-color-outline-variant)]"
-              >
-                <th className="p-2 font-medium">
-                  {UNIVERSITIES_DATA.find((u) => u.id === c.universityId)?.shortName}
-                </th>
-                {ADMISSION_YEARS.map((y) => {
-                  const entry = c.years.find((e) => e.year === y);
-                  return (
-                    <td key={y} className="p-2">
-                      {entry?.status === 'criteria_based' ? (
-                        vi ? (
-                          'Điều kiện riêng'
-                        ) : (
-                          'Program requirements'
-                        )
-                      ) : (
-                        <>
-                          {entry?.records ?? 0}
-                          <span className="block text-[var(--md-sys-color-on-surface-variant)]">
-                            {entry?.referenceRecords
-                              ? vi
-                                ? `${entry.referenceRecords} từ nguồn tổng hợp`
-                                : `${entry.referenceRecords} from references`
-                              : vi
-                                ? 'Nguồn của trường'
-                                : 'University source'}
+            {ADMISSION_COVERAGE.map((c) => {
+              const uni = uniById.get(c.universityId);
+              return (
+                <tr
+                  key={c.id}
+                  className="border-b border-[var(--md-sys-color-outline-variant)]"
+                >
+                  <th className="p-2 font-medium">
+                    {uni?.shortName || c.universityId}
+                  </th>
+                  {ADMISSION_YEARS.map((y) => {
+                    const entry = c.years.find((e) => e.year === y);
+                    return (
+                      <td key={y} className="p-2">
+                        {entry?.status === 'criteria_based' ? (
+                          vi ? (
+                            'Điều kiện riêng'
+                          ) : (
+                            'Program requirements'
+                          )
+                        ) : entry?.status === 'not_published' ? (
+                          <span className="text-[var(--md-sys-color-on-surface-variant)]">
+                            {vi ? 'Chưa công bố' : 'Not published'}
                           </span>
-                        </>
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
+                        ) : (
+                          <>
+                            {entry?.records ?? 0}
+                            <span className="block text-[var(--md-sys-color-on-surface-variant)]">
+                              {entry?.referenceRecords
+                                ? vi
+                                  ? `${entry.referenceRecords} từ nguồn tổng hợp`
+                                  : `${entry.referenceRecords} from references`
+                                : vi
+                                  ? 'Nguồn của trường'
+                                  : 'University source'}
+                            </span>
+                          </>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

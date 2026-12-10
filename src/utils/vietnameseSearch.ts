@@ -98,21 +98,22 @@ export function matchQuery(target: string | undefined | null, query: string): bo
   return normTarget.includes(normQuery);
 }
 
-/**
- * Matches a query (plus controlled domain aliases) across multiple candidate fields.
- * For multi-word queries, checks direct/alias phrase match first, then verifies all tokens appear across fields.
- */
-export function matchFieldsWithAliases(
-  fields: Array<string | undefined | null>,
-  query: string,
-): boolean {
+function buildNormalizedHaystack(fields: Array<string | undefined | null>): string {
+  const parts: string[] = [];
+  for (const f of fields) {
+    if (typeof f === 'string' && f.trim().length > 0) {
+      const norm = normalizeSearchText(f);
+      if (norm) parts.push(norm);
+    }
+  }
+  return parts.join(' ');
+}
+
+function matchHaystackWithAliases(combinedNorm: string, query: string): boolean {
   if (!query || !query.trim()) return true;
-  const validFields = fields.filter((f): f is string => typeof f === 'string' && f.trim().length > 0);
-  if (!validFields.length) return false;
+  if (!combinedNorm) return false;
 
   const expanded = expandSearchTerms(query);
-  const combinedNorm = validFields.map((f) => normalizeSearchText(f)).join(' ');
-
   for (const term of expanded) {
     if (combinedNorm.includes(term)) return true;
   }
@@ -129,12 +130,28 @@ export function matchFieldsWithAliases(
 }
 
 /**
- * Matches a University against a search query across officialName, shortName, aliases, institutionCode, and province.
+ * Matches a query (plus controlled domain aliases) across multiple candidate fields.
+ * For multi-word queries, checks direct/alias phrase match first, then verifies all tokens appear across fields.
  */
-export function matchUniversity(uni: University, query: string): boolean {
+export function matchFieldsWithAliases(
+  fields: Array<string | undefined | null>,
+  query: string,
+): boolean {
   if (!query || !query.trim()) return true;
-  return matchFieldsWithAliases(
-    [
+  const combinedNorm = buildNormalizedHaystack(fields);
+  return matchHaystackWithAliases(combinedNorm, query);
+}
+
+// WeakMap haystack caches eliminate ~180k regex/Unicode NFD calls per keystroke at 10,000+ records.
+const universityHaystackCache = new WeakMap<University, string>();
+const admissionRecordHaystackCache = new WeakMap<AdmissionRecord, string>();
+const universityProgramHaystackCache = new WeakMap<UniversityProgram, string>();
+const majorHaystackCache = new WeakMap<Major, string>();
+
+function getUniversityHaystack(uni: University): string {
+  let cached = universityHaystackCache.get(uni);
+  if (cached === undefined) {
+    cached = buildNormalizedHaystack([
       uni.institutionCode,
       uni.code,
       uni.officialName,
@@ -143,18 +160,16 @@ export function matchUniversity(uni: University, query: string): boolean {
       uni.province,
       uni.city,
       ...(uni.aliases || []),
-    ],
-    query,
-  );
+    ]);
+    universityHaystackCache.set(uni, cached);
+  }
+  return cached;
 }
 
-/**
- * Matches a Canonical Major against a search query across official code, official name, display name, aliases, and field.
- */
-export function matchMajor(major: Major, query: string): boolean {
-  if (!query || !query.trim()) return true;
-  return matchFieldsWithAliases(
-    [
+function getMajorHaystack(major: Major): string {
+  let cached = majorHaystackCache.get(major);
+  if (cached === undefined) {
+    cached = buildNormalizedHaystack([
       major.id,
       major.code,
       major.officialCode || '',
@@ -165,9 +180,60 @@ export function matchMajor(major: Major, query: string): boolean {
       major.fieldCode || '',
       major.categoryName,
       ...(major.aliases || []),
-    ],
-    query,
-  );
+    ]);
+    majorHaystackCache.set(major, cached);
+  }
+  return cached;
+}
+
+function getAdmissionRecordHaystack(rec: AdmissionRecord): string {
+  let cached = admissionRecordHaystackCache.get(rec);
+  if (cached === undefined) {
+    cached = buildNormalizedHaystack([
+      rec.majorName,
+      rec.majorCode,
+      rec.admissionCode || '',
+      rec.programName || '',
+      rec.campus || '',
+      rec.campusProvince || '',
+      rec.universityName,
+      rec.method || '',
+      rec.subjectCombination || '',
+      ...(rec.subjectCombinations || []),
+    ]);
+    admissionRecordHaystackCache.set(rec, cached);
+  }
+  return cached;
+}
+
+function getUniversityProgramHaystack(program: UniversityProgram): string {
+  let cached = universityProgramHaystackCache.get(program);
+  if (cached === undefined) {
+    cached = buildNormalizedHaystack([
+      program.name,
+      program.admissionCode,
+      program.parentName,
+      program.campus,
+    ]);
+    universityProgramHaystackCache.set(program, cached);
+  }
+  return cached;
+}
+
+/**
+ * Matches a University against a search query across officialName, shortName, aliases, institutionCode, and province.
+ */
+export function matchUniversity(uni: University, query: string): boolean {
+  if (!query || !query.trim()) return true;
+  return matchHaystackWithAliases(getUniversityHaystack(uni), query);
+}
+
+/**
+ * Matches a Canonical Major against a search query across official code, official name, display name, aliases, and field.
+ */
+export function matchMajor(major: Major, query: string): boolean {
+  if (!query || !query.trim()) return true;
+  return matchHaystackWithAliases(getMajorHaystack(major), query);
 }
 
 /**
@@ -201,29 +267,9 @@ export function matchAdmissionRecord(
   university?: University,
 ): boolean {
   if (!query || !query.trim()) return true;
-  if (
-    matchFieldsWithAliases(
-      [
-        rec.majorName,
-        rec.majorCode,
-        rec.admissionCode || '',
-        rec.programName || '',
-        rec.campus || '',
-        rec.campusProvince || '',
-        rec.universityName,
-        rec.method || '',
-        rec.subjectCombination || '',
-        ...(rec.subjectCombinations || []),
-      ],
-      query,
-    )
-  ) {
-    return true;
-  }
-  if (university && matchUniversity(university, query)) {
-    return true;
-  }
-  return false;
+  const recHaystack = getAdmissionRecordHaystack(rec);
+  const combined = university ? `${recHaystack} ${getUniversityHaystack(university)}` : recHaystack;
+  return matchHaystackWithAliases(combined, query);
 }
 
 /**
@@ -236,25 +282,12 @@ export function matchUniversityProgram(
   canonicalMajor?: Major,
 ): boolean {
   if (!query || !query.trim()) return true;
-  if (
-    matchFieldsWithAliases(
-      [
-        program.name,
-        program.admissionCode,
-        program.parentName,
-        program.campus,
-        canonicalMajor?.officialCode || '',
-        canonicalMajor?.officialName || '',
-        canonicalMajor?.name || '',
-        ...(canonicalMajor?.aliases || []),
-      ],
-      query,
-    )
-  ) {
-    return true;
+  let combined = getUniversityProgramHaystack(program);
+  if (canonicalMajor) {
+    combined = `${combined} ${getMajorHaystack(canonicalMajor)}`;
   }
-  if (university && matchUniversity(university, query)) {
-    return true;
+  if (university) {
+    combined = `${combined} ${getUniversityHaystack(university)}`;
   }
-  return false;
+  return matchHaystackWithAliases(combined, query);
 }

@@ -16,7 +16,10 @@ export function extractStrictMoetCode(rawCode: string | undefined | null): strin
   const trimmed = rawCode.trim();
   if (!trimmed) return null;
   // Standard 7-digit MOET higher-education codes begin with '7' followed by 6 digits.
-  const match = trimmed.match(/^(?:[A-Z]{2})?(7\d{6})(?:$|[A-Za-z][A-Za-z0-9]*$|\d{2}$)/);
+  // Allows common institutional prefixes (e.g. "BC7320104", "QHF7220201", "SPK-7480201")
+  // and track suffixes (e.g. "7420201T", "7480201_CLC", "7480201-E", "731010201"),
+  // while strictly rejecting pilot/alphanumeric-inside-code values such as "75202A1".
+  const match = trimmed.match(/^(?:[A-Z]{2,4}[-_]?)?(7\d{6})(?:$|[-_]?[A-Za-z0-9]{1,8}$)/);
   return match ? match[1] : null;
 }
 

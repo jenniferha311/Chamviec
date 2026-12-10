@@ -3,7 +3,7 @@ import { database, checked } from './database.ts';
 
 export const CATALOG_PAGE_SIZE = 500;
 export const CATALOG_SCHEMA_VERSION = 2;
-export const CATALOG_CONTENT_VERSION = '2026.12.06';
+export const CATALOG_CONTENT_VERSION = '2026.12.09';
 export const CATALOG_META_KIND = 'catalog_meta';
 export const CATALOG_META_ID = 'current';
 
@@ -78,6 +78,7 @@ export function reconcileCatalogKind<T extends { id?: string }>(
   options: {
     remoteIsStale: boolean;
     preserveLocalExtras?: boolean;
+    dropStaleOwnedRemote?: boolean;
   },
 ): T[] {
   if (!remoteRows.length) return [...localItems];
@@ -100,6 +101,13 @@ export function reconcileCatalogKind<T extends { id?: string }>(
         // Explicit reconciliation rule: preserve administrator edits even when schema is behind
         merged.set(id, row.data);
       } else if (!localById.has(id)) {
+        if (
+          options.dropStaleOwnedRemote &&
+          localItems.length > 0 &&
+          (row.data as any)?.datasetOwner === 'chamviec-admissions'
+        ) {
+          continue;
+        }
         // Retain remote-only entries that do not conflict with local upgraded records
         merged.set(id, row.data);
       }
@@ -169,10 +177,25 @@ export async function readReconciledCatalogKind<T extends { id?: string }>(
     const envelope = extractCatalogEnvelope(rows);
     const remoteIsStale = isRemoteCatalogStale(envelope);
     const kindRows = rows.filter((r) => r.kind === kind) as CatalogRow<T>[];
-    const editorialKinds = new Set(['careers', 'majors', 'major_categories', 'tasks']);
+    const editorialKinds = new Set([
+      'careers',
+      'majors',
+      'major_categories',
+      'tasks',
+      'universities',
+      'admissions',
+      'university_programs',
+      'admission_coverage',
+    ]);
+    const snapshotOwnedKinds = new Set([
+      'admissions',
+      'university_programs',
+      'admission_coverage',
+    ]);
     const items = reconcileCatalogKind(localItems, kindRows, {
       remoteIsStale: editorialKinds.has(kind) ? remoteIsStale : false,
       preserveLocalExtras: editorialKinds.has(kind),
+      dropStaleOwnedRemote: snapshotOwnedKinds.has(kind),
     });
     return { items, envelope, source: 'database' };
   } catch {

@@ -1,29 +1,29 @@
 {
-  "version": "20261107",
+  "version": "20261209",
   "years": [
     2024,
     2025,
     2026
   ],
-  "checkedAt": "2026-11-07",
-  "universities": 23,
-  "records": 3304,
-  "programs": 978,
+  "checkedAt": "2026-12-09",
+  "universities": 129,
+  "records": 16756,
+  "programs": 4606,
   "officialRecords": 2484,
-  "referenceRecords": 820,
-  "unknownScaleRecords": 566,
+  "referenceRecords": 14272,
+  "unknownScaleRecords": 3162,
   "files": {
     "records": {
-      "path": "records-20261107.json",
-      "sha256": "f1ba5886555c4cdf012510b9a62f24e688cf1de8afb53e9a8b1eb98df7fb506c"
+      "path": "records-20261209.json",
+      "sha256": "e30a7da562bc6001d624118bd4234f6b56b9e32e1bdb97595da85789814eefbf"
     },
     "programs": {
-      "path": "programs-20261107.json",
-      "sha256": "3d4048dfaa8e20aafffd086cd934f8385ec24718305dcb6c39d84c7ccea6709a"
+      "path": "programs-20261209.json",
+      "sha256": "12f56fec54449f11e0700097a75b0e5ac9f8259c45206f05a90e1360534a10ba"
     },
     "coverage": {
-      "path": "coverage-20261107.json",
-      "sha256": "5c75e732de9bb9b82b599d432f407a4bbe9e0417bc732bfc27f74d9e13cbddf4"
+      "path": "coverage-20261209.json",
+      "sha256": "50cb136037f692a372b8a1ecb9703ccd4b9827fb3a350a1bb15ce51212828fa9"
     }
   }
 }

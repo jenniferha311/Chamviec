@@ -23,14 +23,17 @@ import {
   hasAvailable3DLab,
 } from '../src/data/labRegistry.ts';
 import {
+  extractStrictMoetCode,
   getUnmappedPrograms,
   mapAdmissionRecordToCanonicalMajor,
   mapProgramToCanonicalMajor,
 } from '../src/data/programMajorMap.ts';
 import {
+  ADMISSIONS_SNAPSHOT,
   UNIVERSITIES_DATA,
   ADMISSION_RECORDS,
   UNIVERSITY_PROGRAMS,
+  hydrateAdmissionRecord,
 } from '../src/data/admissions.ts';
 import {
   DEFAULT_CONSULTATION_EXPERTS,
@@ -45,6 +48,7 @@ import {
 import {
   UNKNOWN_LOCATION_KEY,
   admissionCampus,
+  categoryFromMoetCode,
   classifyAdmissionMethod,
   extractSubjectCombinations,
   filterAdmissionRecords,
@@ -62,6 +66,7 @@ import {
   getLinkedMajorsForCareer,
 } from '../src/utils/recommendation.ts';
 import {
+  CATALOG_CONTENT_VERSION,
   applyCatalogRows,
   reconcileCatalogDataset,
   resetCatalogSyncForTest,
@@ -323,8 +328,24 @@ test('canonical majors respect Circular 09/2022/TT-BGDĐT and programMajorMap ne
   assert.equal(getCanonicalMajorById('khoa-hoc-du-lieu')?.officialCode, '7460108');
 
   // Verify snapshot programs mapping rules
-  const programs = loadSnapshotJson<UniversityProgram[]>('programs-20261107.json');
-  assert.equal(programs.length, 978);
+  const manifest = loadSnapshotJson<{ version: string; programs: number; records: number }>('manifest.json');
+  const programs = loadSnapshotJson<UniversityProgram[]>(`programs-${ADMISSIONS_SNAPSHOT}.json`);
+  assert.equal(programs.length, manifest.programs);
+  assert.ok(programs.length >= 978, `Expected >= 978 programs, got ${programs.length}`);
+
+  // Broadened extractStrictMoetCode accepts institutional prefixes/suffixes and rejects pilot codes
+  assert.equal(extractStrictMoetCode('7480201'), '7480201');
+  assert.equal(extractStrictMoetCode('7420201T'), '7420201');
+  assert.equal(extractStrictMoetCode('BC7320104'), '7320104');
+  assert.equal(extractStrictMoetCode('7480201_CLC'), '7480201');
+  assert.equal(extractStrictMoetCode('7480201-E'), '7480201');
+  assert.equal(extractStrictMoetCode('7340101_01'), '7340101');
+  assert.equal(extractStrictMoetCode('QHF7220201'), '7220201');
+  assert.equal(extractStrictMoetCode('SPK-7480201'), '7480201');
+  assert.equal(extractStrictMoetCode('75202A1'), null);
+  assert.equal(extractStrictMoetCode('75202A1_CLC'), null);
+  assert.equal(extractStrictMoetCode('IT1'), null);
+  assert.equal(extractStrictMoetCode('106'), null);
 
   const rmitPrograms = programs.filter((p) => p.universityId === 'rmit-vn');
   assert.ok(rmitPrograms.length > 0);
@@ -375,8 +396,10 @@ test('accent-insensitive search handles điện, dien, HVAC, BMS, and MOET codes
 });
 
 test('admissions filters separate exam methods from subject combos, guard THPT 30-pt scale, combine AND/OR, and reset invalid child filters', () => {
-  const snapshotRecords = loadSnapshotJson<AdmissionRecord[]>('records-20261107.json');
-  const snapshotPrograms = loadSnapshotJson<UniversityProgram[]>('programs-20261107.json');
+  const snapshotRecords = loadSnapshotJson<any[]>(`records-${ADMISSIONS_SNAPSHOT}.json`).map((r) =>
+    hydrateAdmissionRecord(r),
+  );
+  const snapshotPrograms = loadSnapshotJson<UniversityProgram[]>(`programs-${ADMISSIONS_SNAPSHOT}.json`);
 
   // 1. TSA / HSA / ĐGNL / SPT NEVER appear in subject combinations
   const combos = getAvailableSubjectCombinations(snapshotRecords);
@@ -389,13 +412,17 @@ test('admissions filters separate exam methods from subject combos, guard THPT 3
     ['A00', 'A01', 'D01', 'K01'],
   );
 
-  // 2. Exam methods classified separately (HSA != DGNL_HCM != TSA != SPT != THPT)
+  // 2. Exam methods classified separately (HSA != DGNL_HCM != TSA != SPT != VSAT != THPT)
   assert.equal(classifyAdmissionMethod('Điểm thi tốt nghiệp THPT'), 'THPT');
   assert.equal(classifyAdmissionMethod('Đánh giá tư duy (TSA)'), 'TSA');
   assert.equal(classifyAdmissionMethod('Đánh giá năng lực ĐHQG Hà Nội (HSA)'), 'HSA');
   assert.equal(classifyAdmissionMethod('Đánh giá năng lực ĐHQG TP.HCM (V-ACT)'), 'DGNL_HCM');
   assert.equal(classifyAdmissionMethod('Đánh giá năng lực ĐHSP (SPT)'), 'SPT');
+  assert.equal(classifyAdmissionMethod('Đánh giá năng lực chuyên biệt (H-SCA)'), 'SPT');
+  assert.equal(classifyAdmissionMethod('Kỳ thi đánh giá đầu vào V-SAT'), 'VSAT');
+  assert.equal(classifyAdmissionMethod('Xét tuyển chứng chỉ SAT / ACT / IB'), 'COMBINED');
   assert.equal(classifyAdmissionMethod('Xét học bạ THPT'), 'HOC_BA');
+  assert.equal(categoryFromMoetCode('7840101'), 'kinh-te');
 
   // 3. Floor score, unknown scale, non-30 scales, and HSA/TSA strictly rejected by isThptComparable
   const validCutoff: any = {
@@ -502,7 +529,7 @@ test('versioned catalog sync handles stale DB, admin-edited rows, empty consulta
         {
           kind: 'catalog_meta',
           id: 'current',
-          data: { schemaVersion: 2, contentVersion: '2026.12.06', updatedAt: '2026-12-06T00:00:00Z' },
+          data: { schemaVersion: 2, contentVersion: CATALOG_CONTENT_VERSION, updatedAt: '2026-12-09T00:00:00Z' },
         },
       ],
       { arrays: storeArrays },
@@ -552,6 +579,100 @@ test('versioned catalog sync handles stale DB, admin-edited rows, empty consulta
   } finally {
     globalThis.fetch = originalFetch;
     resetCatalogSyncForTest();
+  }
+
+  // 5. Stale Supabase catalog keeps expanded local universities & admissions snapshot,
+  // drops old chamviec-admissions ghost duplicates, and preserves admin-edited & custom remote rows
+  const localUnis = [
+    { id: 'hust', shortName: 'HUST v2' },
+    { id: 'ptit', shortName: 'PTIT New' },
+  ];
+  const localAdmissions = [
+    { id: 'new-hust-2026', universityId: 'hust', cutoffScore: 28.5 },
+    { id: 'new-ptit-2026', universityId: 'ptit', cutoffScore: 26.2 },
+  ];
+  const staleCatalogRows = [
+    {
+      kind: 'catalog_meta',
+      id: 'current',
+      data: { schemaVersion: 2, contentVersion: '2026.12.06', updatedAt: '2026-12-06T00:00:00Z' },
+    },
+    { kind: 'universities', id: 'hust', data: { id: 'hust', shortName: 'Old HUST' }, edited_by_admin: false },
+    { kind: 'universities', id: 'custom-admin-uni', data: { id: 'custom-admin-uni', shortName: 'Admin Uni' }, edited_by_admin: true },
+    {
+      kind: 'admissions',
+      id: 'old-ghost-20261107',
+      data: { id: 'old-ghost-20261107', universityId: 'hust', cutoffScore: 27.0, datasetOwner: 'chamviec-admissions' },
+    },
+    {
+      kind: 'admissions',
+      id: 'new-hust-2026',
+      data: { id: 'new-hust-2026', universityId: 'hust', cutoffScore: 29.1, editedByAdmin: true },
+      edited_by_admin: true,
+    },
+    {
+      kind: 'admissions',
+      id: 'manual-admin-rec',
+      data: { id: 'manual-admin-rec', universityId: 'hust', cutoffScore: 25.0 },
+    },
+  ];
+  const testStores = {
+    universities: [...localUnis],
+    admissions: [...localAdmissions],
+  };
+  const { staleRemoteDetected } = applyCatalogRows(staleCatalogRows, {
+    arrays: testStores,
+    onConsultationExperts: () => {},
+  });
+  assert.equal(staleRemoteDetected, true);
+  assert.equal(testStores.universities.find((u) => u.id === 'hust')?.shortName, 'HUST v2');
+  assert.equal(testStores.universities.some((u) => u.id === 'ptit'), true);
+  assert.equal(testStores.universities.some((u) => u.id === 'custom-admin-uni'), true);
+  assert.equal(testStores.admissions.some((r) => r.id === 'old-ghost-20261107'), false, 'Stale owned snapshot row must not create ghost duplicate');
+  assert.equal(testStores.admissions.find((r) => r.id === 'new-hust-2026')?.cutoffScore, 29.1, 'Admin-edited row must be preserved');
+  assert.equal(testStores.admissions.some((r) => r.id === 'new-ptit-2026'), true);
+  assert.equal(testStores.admissions.some((r) => r.id === 'manual-admin-rec'), true, 'Manual non-owned remote row must survive');
+});
+
+test('nationwide 3-region university coverage and 63-province campus location rules work cleanly', () => {
+  assert.ok(UNIVERSITIES_DATA.length >= 100, `Expected >= 100 universities, got ${UNIVERSITIES_DATA.length}`);
+  const north = UNIVERSITIES_DATA.filter((u) => u.region === 'Miền Bắc');
+  const central = UNIVERSITIES_DATA.filter((u) => u.region === 'Miền Trung');
+  const south = UNIVERSITIES_DATA.filter((u) => u.region === 'Miền Nam');
+  assert.ok(north.length >= 25, `Expected >= 25 Miền Bắc universities, got ${north.length}`);
+  assert.ok(central.length >= 25, `Expected >= 25 Miền Trung universities, got ${central.length}`);
+  assert.ok(south.length >= 25, `Expected >= 25 Miền Nam universities, got ${south.length}`);
+
+  // Verify nationwide province & university-town resolution without accent-folding collisions
+  const cases: Array<[string, string, string]> = [
+    ['TP. Vinh, Nghệ An', 'Nghệ An', 'Miền Trung'],
+    ['Vinh', 'Nghệ An', 'Miền Trung'],
+    ['Vĩnh Long', 'Vĩnh Long', 'Miền Nam'],
+    ['TP. Vĩnh Yên, Vĩnh Phúc', 'Vĩnh Phúc', 'Miền Bắc'],
+    ['TP. Phúc Yên', 'Vĩnh Phúc', 'Miền Bắc'],
+    ['Đà Lạt, Lâm Đồng', 'Lâm Đồng', 'Miền Trung'],
+    ['Biên Hòa, Đồng Nai', 'Đồng Nai', 'Miền Nam'],
+    ['Thủ Dầu Một, Bình Dương', 'Bình Dương', 'Miền Nam'],
+    ['Long Xuyên, An Giang', 'An Giang', 'Miền Nam'],
+    ['Cao Lãnh, Đồng Tháp', 'Đồng Tháp', 'Miền Nam'],
+    ['Việt Trì, Phú Thọ', 'Phú Thọ', 'Miền Bắc'],
+    ['Hạ Long, Quảng Ninh', 'Quảng Ninh', 'Miền Bắc'],
+    ['Mỹ Tho, Tiền Giang', 'Tiền Giang', 'Miền Nam'],
+    ['Rạch Giá, Kiên Giang', 'Kiên Giang', 'Miền Nam'],
+    ['Trà Vinh', 'Trà Vinh', 'Miền Nam'],
+    ['Thái Bình', 'Thái Bình', 'Miền Bắc'],
+    ['Hưng Yên', 'Hưng Yên', 'Miền Bắc'],
+    ['Nam Định', 'Nam Định', 'Miền Bắc'],
+    ['Hà Tĩnh', 'Hà Tĩnh', 'Miền Trung'],
+    ['Quảng Ngãi', 'Quảng Ngãi', 'Miền Trung'],
+    ['Buôn Ma Thuột', 'Đắk Lắk', 'Miền Trung'],
+    ['Nha Trang', 'Khánh Hòa', 'Miền Trung'],
+  ];
+  for (const [campus, expectedProvince, expectedRegion] of cases) {
+    const loc = resolveProgramCampusLocation({ campus });
+    assert.equal(loc.isUnknown, false, `Expected known campus for "${campus}"`);
+    assert.equal(loc.province, expectedProvince, `Province mismatch for "${campus}"`);
+    assert.equal(loc.region, expectedRegion, `Region mismatch for "${campus}"`);
   }
 });
 

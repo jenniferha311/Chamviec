@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useDeferredValue } from 'react';
 import {
   GraduationCap,
   Search,
@@ -14,6 +14,7 @@ import {
   MapPin,
   ChevronDown,
   SlidersHorizontal,
+  Info,
 } from 'lucide-react';
 import type {
   AdmissionExamMethod,
@@ -54,6 +55,8 @@ import {
 import { saveStudentProfile } from '../utils/storage.ts';
 import { Admission2026Center } from './Admission2026Center.tsx';
 import { useLanguage } from '../i18n/LanguageContext.tsx';
+import { isNativeCapacitorApp } from '../utils/capacitorBridge.ts';
+import { KaioGlassTabs } from './kaio/index.ts';
 import {
   localizeUniversity,
   localizeAdmissionRecord,
@@ -79,6 +82,8 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
   onAskAiAboutSchool,
 }) => {
   const { t, language } = useLanguage();
+  // App only: the web footer (which carries this disclaimer) is hidden in the native shell
+  const [isNativeApp] = useState(() => isNativeCapacitorApp());
   const vi = language === 'vi';
   const catalogVersion = useCatalogVersion();
 
@@ -109,8 +114,11 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
   const [viewMode, setViewMode] = useState<'admissions2026' | 'search' | 'programs'>(
     'search',
   );
+  const [sortBy, setSortBy] = useState<'default' | 'score_desc' | 'score_asc' | 'name_asc'>('default');
   const [resultsPage, setResultsPage] = useState(0);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
+
+  const deferredSearchQuery = useDeferredValue(filters.searchQuery || '');
 
   // Comparison & Saved
   const [comparisonList, setComparisonList] = useState<string[]>([]);
@@ -130,18 +138,38 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
     }));
   }, [selectedMajorFilter]);
 
-  // Dynamic sorted universities
-  const sortedUniversities = useMemo(
-    () =>
-      [...UNIVERSITIES_DATA].sort((a, b) =>
-        a.officialName.localeCompare(b.officialName, 'vi'),
-      ),
+  const uniById = useMemo(
+    () => new Map(UNIVERSITIES_DATA.map((u) => [u.id, u])),
     [catalogVersion],
   );
 
+  // Dynamic universities filtered by active region/province & grouped by region for scalable 100+ school dropdown
+  const sortedUniversities = useMemo(() => {
+    const regionFilter = filters.region;
+    const provinceFilter = filters.province;
+    return UNIVERSITIES_DATA.filter((u) => {
+      if (regionFilter && regionFilter !== 'all' && regionFilter !== UNKNOWN_LOCATION_KEY) {
+        if (u.region !== regionFilter) return false;
+      }
+      if (provinceFilter && provinceFilter !== 'all' && provinceFilter !== UNKNOWN_LOCATION_KEY) {
+        if (u.province !== provinceFilter) return false;
+      }
+      return true;
+    }).sort((a, b) => a.officialName.localeCompare(b.officialName, 'vi'));
+  }, [filters.region, filters.province, catalogVersion]);
+
+  const groupedUniversities = useMemo(() => {
+    const regions = ['Miền Bắc', 'Miền Trung', 'Miền Nam'] as const;
+    return regions
+      .map((region) => ({
+        region,
+        items: sortedUniversities.filter((u) => u.region === region),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [sortedUniversities]);
+
   // Dynamic campus-first province list based on selectedRegion (never blindly guessing HQ)
   const campusLocationMeta = useMemo(() => {
-    const uniById = new Map(UNIVERSITIES_DATA.map((u) => [u.id, u]));
     const provinces = new Set<string>();
     let hasUnknownRegion = false;
     let hasUnknownProvinceInRegion = false;
@@ -170,7 +198,7 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
       hasUnknownRegion,
       hasUnknownProvinceInRegion,
     };
-  }, [filters.region, catalogVersion]);
+  }, [filters.region, uniById, catalogVersion]);
 
   // Dynamic canonical majors based on selected category (no loose `name:` entries!)
   const availableMajors = useMemo(
@@ -196,7 +224,7 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
         validMajorIds: availableMajors.map((m) => m.id),
         validProvinces: campusLocationMeta.provinces,
         validCombinations: availableCombinations,
-        validUniversityIds: UNIVERSITIES_DATA.map((u) => u.id),
+        validUniversityIds: sortedUniversities.map((u) => u.id),
       });
       if (
         pruned.canonicalMajorId === prev.canonicalMajorId &&
@@ -209,7 +237,7 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
       }
       return pruned;
     });
-  }, [availableMajors, campusLocationMeta.provinces, availableCombinations, catalogVersion]);
+  }, [availableMajors, campusLocationMeta.provinces, availableCombinations, sortedUniversities, catalogVersion]);
 
   // Escape & Android back close comparison modal cleanly
   useEffect(() => {
@@ -285,27 +313,73 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
       enableScoreFilter: false,
       estimatedScore: profile.estimatedScore || 25.0,
     });
+    setSortBy('default');
     setResultsPage(0);
   };
 
-  // Run standardized filter engine (scoreTolerance: 30 enforces strict isThptComparable
-  // guard without dropping lower-score reachable cutoffs from the comparison split)
+  // Run standardized filter engine with deferred search query so typing stays smooth at 10,000+ records
   const filteredRecords = useMemo(() => {
     return filterAdmissionRecords(ADMISSION_RECORDS, UNIVERSITIES_DATA, {
       ...filters,
+      searchQuery: deferredSearchQuery,
       scoreTolerance: 30,
     });
-  }, [filters, catalogVersion]);
+  }, [filters, deferredSearchQuery, catalogVersion]);
 
-  // Reset pagination on EVERY filter change AND catalog sync
+  const sortedRecords = useMemo(() => {
+    if (sortBy === 'default') return filteredRecords;
+    const copy = [...filteredRecords];
+    if (sortBy === 'score_desc') {
+      copy.sort(
+        (a, b) =>
+          (b.cutoffScore || 0) - (a.cutoffScore || 0) ||
+          b.year - a.year ||
+          a.universityName.localeCompare(b.universityName, 'vi'),
+      );
+    } else if (sortBy === 'score_asc') {
+      copy.sort(
+        (a, b) =>
+          (a.cutoffScore || 0) - (b.cutoffScore || 0) ||
+          b.year - a.year ||
+          a.universityName.localeCompare(b.universityName, 'vi'),
+      );
+    } else if (sortBy === 'name_asc') {
+      copy.sort(
+        (a, b) =>
+          a.universityName.localeCompare(b.universityName, 'vi') ||
+          a.majorName.localeCompare(b.majorName, 'vi'),
+      );
+    }
+    return copy;
+  }, [filteredRecords, sortBy]);
+
+  // When active year yields 0 matches, check if other years have data for the same filters
+  const otherYearsCount = useMemo(() => {
+    if (
+      filteredRecords.length > 0 ||
+      filters.year === 'all' ||
+      filters.year === 0 ||
+      !ADMISSION_RECORDS.length
+    ) {
+      return 0;
+    }
+    return filterAdmissionRecords(ADMISSION_RECORDS, UNIVERSITIES_DATA, {
+      ...filters,
+      year: 'all',
+      searchQuery: deferredSearchQuery,
+      scoreTolerance: 30,
+    }).length;
+  }, [filteredRecords.length, filters, deferredSearchQuery, catalogVersion]);
+
+  // Reset pagination on EVERY filter/sort change AND catalog sync
   useEffect(() => {
     setResultsPage(0);
-  }, [filters, catalogVersion]);
+  }, [filters, sortBy, catalogVersion]);
 
   const PAGE_SIZE = 15;
-  const resultPages = Math.max(1, Math.ceil(filteredRecords.length / PAGE_SIZE));
+  const resultPages = Math.max(1, Math.ceil(sortedRecords.length / PAGE_SIZE));
   const resultPage = Math.min(resultsPage, resultPages - 1);
-  const visibleRecords = filteredRecords.slice(
+  const visibleRecords = sortedRecords.slice(
     resultPage * PAGE_SIZE,
     (resultPage + 1) * PAGE_SIZE,
   );
@@ -490,42 +564,68 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
 
         {/* VIEW NAVIGATION TABS */}
         <div className="space-y-2 pt-3 border-t border-[var(--md-sys-color-outline-variant)]">
-          <div className="cv-chip-scroll cv-chip-scroll--wrap -mx-1 px-1" role="tablist">
-            {(
-              [
-                ['search', <Search key="s" className="w-4 h-4 shrink-0" aria-hidden="true" />, t.admissions.tabSearch],
-                ['admissions2026', <Sparkles key="a" className="w-4 h-4 shrink-0" aria-hidden="true" />, t.admissions.tab2026],
+          {isNativeApp ? (
+            <KaioGlassTabs
+              ariaLabel={vi ? 'Chế độ xem tuyển sinh' : 'Admissions section'}
+              layoutId="admissions-section-tabs"
+              activeId={viewMode}
+              onChange={(id) => setViewMode(id as 'admissions2026' | 'search' | 'programs')}
+              tabs={[
+                {
+                  id: 'search',
+                  label: vi ? 'Điểm chuẩn' : 'Cutoffs',
+                },
+                {
+                  id: 'programs',
+                  label: vi
+                    ? `Ngành (${UNIVERSITIES_DATA.length})`
+                    : `Majors (${UNIVERSITIES_DATA.length})`,
+                },
+                {
+                  id: 'admissions2026',
+                  label: vi ? 'ĐGNL 2026' : '2026 Exams',
+                  badge: vi ? 'MỚI' : 'NEW',
+                },
+              ]}
+            />
+          ) : (
+            <div className="cv-chip-scroll cv-chip-scroll--wrap -mx-1 px-1" role="tablist">
+              {(
                 [
-                  'programs',
-                  <Layers key="p" className="w-4 h-4 shrink-0" aria-hidden="true" />,
-                  vi
-                    ? `Danh mục ngành (${UNIVERSITIES_DATA.length} trường)`
-                    : `Programs (${UNIVERSITIES_DATA.length} universities)`,
-                ],
-              ] as const
-            ).map(([mode, icon, label]) => (
-              <button
-                type="button"
-                key={mode}
-                role="tab"
-                aria-selected={viewMode === mode}
-                onClick={() => setViewMode(mode)}
-                className={`inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm font-semibold transition-colors ${
-                  viewMode === mode
-                    ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
-                    : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface)]'
-                }`}
-              >
-                {icon}
-                <span>{label}</span>
-                {mode === 'admissions2026' && (
-                  <span className="rounded-md bg-[var(--cv-amber-container)] px-1.5 py-0.5 text-[11px] font-black text-[var(--cv-on-amber-container)]">
-                    {vi ? 'MỚI' : 'NEW'}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
+                  ['search', <Search key="s" className="w-4 h-4 shrink-0" aria-hidden="true" />, t.admissions.tabSearch],
+                  ['admissions2026', <Sparkles key="a" className="w-4 h-4 shrink-0" aria-hidden="true" />, t.admissions.tab2026],
+                  [
+                    'programs',
+                    <Layers key="p" className="w-4 h-4 shrink-0" aria-hidden="true" />,
+                    vi
+                      ? `Danh mục ngành (${UNIVERSITIES_DATA.length} trường)`
+                      : `Programs (${UNIVERSITIES_DATA.length} universities)`,
+                  ],
+                ] as const
+              ).map(([mode, icon, label]) => (
+                <button
+                  type="button"
+                  key={mode}
+                  role="tab"
+                  aria-selected={viewMode === mode}
+                  onClick={() => setViewMode(mode)}
+                  className={`inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm font-semibold transition-colors ${
+                    viewMode === mode
+                      ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
+                      : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface)]'
+                  }`}
+                >
+                  {icon}
+                  <span>{label}</span>
+                  {mode === 'admissions2026' && (
+                    <span className="rounded-md bg-[var(--cv-amber-container)] px-1.5 py-0.5 text-[11px] font-black text-[var(--cv-on-amber-container)]">
+                      {vi ? 'MỚI' : 'NEW'}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="text-xs text-[var(--md-sys-color-on-surface-variant)] font-medium hidden md:block">
             {viewMode === 'admissions2026'
@@ -595,6 +695,12 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
               : 'Admission data is unavailable. Please reload the page.'}
         </p>
       )}
+      {isNativeApp && (
+        <p className="cv-admissions-note flex items-start gap-2.5 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] px-4 py-3 text-[13px] leading-relaxed text-[var(--md-sys-color-on-surface)]">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--md-sys-color-primary)]" aria-hidden="true" />
+          <span>{t.footer.disclaimer}</span>
+        </p>
+      )}
       <AdmissionsCoverage />
 
       {viewMode === 'admissions2026' ? (
@@ -652,19 +758,36 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
                     : 'Standardized Admissions Filter (AND across groups)'}
                 </span>
               </div>
-              <span className="text-xs text-[var(--md-sys-color-on-surface-variant)]">
-                {vi ? (
-                  <>
-                    Hiển thị <strong>{filteredRecords.length}</strong> /{' '}
-                    {ADMISSION_RECORDS.length} bản ghi
-                  </>
-                ) : (
-                  <>
-                    Showing <strong>{filteredRecords.length}</strong> of{' '}
-                    {ADMISSION_RECORDS.length} records
-                  </>
-                )}
-              </span>
+              <div className="flex items-center gap-3">
+                <select
+                  aria-label={vi ? 'Sắp xếp kết quả' : 'Sort results'}
+                  value={sortBy}
+                  onChange={(e) =>
+                    setSortBy(
+                      e.target.value as 'default' | 'score_desc' | 'score_asc' | 'name_asc',
+                    )
+                  }
+                  className="min-h-[38px] px-3 rounded-xl border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface-container-lowest)] text-xs font-semibold text-[var(--md-sys-color-on-surface)]"
+                >
+                  <option value="default">{vi ? 'Sắp xếp: Mặc định' : 'Sort: Default'}</option>
+                  <option value="score_desc">{vi ? 'Điểm: Cao → Thấp' : 'Score: High → Low'}</option>
+                  <option value="score_asc">{vi ? 'Điểm: Thấp → Cao' : 'Score: Low → High'}</option>
+                  <option value="name_asc">{vi ? 'Tên trường: A → Z' : 'University: A → Z'}</option>
+                </select>
+                <span className="text-xs text-[var(--md-sys-color-on-surface-variant)]">
+                  {vi ? (
+                    <>
+                      Hiển thị <strong>{filteredRecords.length}</strong> /{' '}
+                      {ADMISSION_RECORDS.length} bản ghi
+                    </>
+                  ) : (
+                    <>
+                      Showing <strong>{filteredRecords.length}</strong> of{' '}
+                      {ADMISSION_RECORDS.length} records
+                    </>
+                  )}
+                </span>
+              </div>
             </div>
 
             {/* Search bar + Mobile filter drawer button */}
@@ -733,18 +856,35 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
                   <RotateCcw className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
-              <div className="md:hidden sm:col-span-2 text-xs text-[var(--md-sys-color-on-surface-variant)]">
-                {vi ? (
-                  <>
-                    Hiển thị <strong>{filteredRecords.length}</strong> /{' '}
-                    {ADMISSION_RECORDS.length} bản ghi phù hợp
-                  </>
-                ) : (
-                  <>
-                    Showing <strong>{filteredRecords.length}</strong> of{' '}
-                    {ADMISSION_RECORDS.length} matching records
-                  </>
-                )}
+              <div className="md:hidden sm:col-span-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--md-sys-color-on-surface-variant)]">
+                <span>
+                  {vi ? (
+                    <>
+                      Hiển thị <strong>{filteredRecords.length}</strong> /{' '}
+                      {ADMISSION_RECORDS.length} bản ghi phù hợp
+                    </>
+                  ) : (
+                    <>
+                      Showing <strong>{filteredRecords.length}</strong> of{' '}
+                      {ADMISSION_RECORDS.length} matching records
+                    </>
+                  )}
+                </span>
+                <select
+                  aria-label={vi ? 'Sắp xếp kết quả' : 'Sort results'}
+                  value={sortBy}
+                  onChange={(e) =>
+                    setSortBy(
+                      e.target.value as 'default' | 'score_desc' | 'score_asc' | 'name_asc',
+                    )
+                  }
+                  className="min-h-[36px] px-2.5 rounded-xl border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface-container-lowest)] text-xs font-semibold text-[var(--md-sys-color-on-surface)]"
+                >
+                  <option value="default">{vi ? 'Mặc định' : 'Default'}</option>
+                  <option value="score_desc">{vi ? 'Điểm: Cao → Thấp' : 'Score: High → Low'}</option>
+                  <option value="score_asc">{vi ? 'Điểm: Thấp → Cao' : 'Score: Low → High'}</option>
+                  <option value="name_asc">{vi ? 'Tên trường A → Z' : 'University A → Z'}</option>
+                </select>
               </div>
 
               {/* Year & University in Row 1 on Desktop */}
@@ -788,13 +928,20 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
                   >
                     <option value="all">
                       {vi
-                        ? `Trường: Tất cả (${UNIVERSITIES_DATA.length})`
-                        : `University: All (${UNIVERSITIES_DATA.length})`}
+                        ? `Trường: Tất cả (${sortedUniversities.length})`
+                        : `University: All (${sortedUniversities.length})`}
                     </option>
-                    {sortedUniversities.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.shortName} ({u.institutionCode})
-                      </option>
+                    {groupedUniversities.map((group) => (
+                      <optgroup
+                        key={group.region}
+                        label={`${localizeRegion(group.region, language)} (${group.items.length})`}
+                      >
+                        {group.items.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.shortName} ({u.institutionCode})
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                 </div>
@@ -1272,25 +1419,42 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
                 {filteredRecords.length === 0 ? (
                   <div className="p-6 text-center space-y-3">
                     <p className="text-sm text-[var(--md-sys-color-on-surface-variant)]">
-                      {vi
-                        ? 'Không tìm thấy bản ghi tuyển sinh nào khớp bộ lọc hiện tại.'
-                        : 'No admission records match your current filters.'}
+                      {otherYearsCount > 0
+                        ? vi
+                          ? `Không có bản ghi năm ${filters.year} cho bộ lọc này, nhưng có ${otherYearsCount} bản ghi ở các năm khác.`
+                          : `No ${filters.year} records match these filters, but ${otherYearsCount} records exist in other years.`
+                        : vi
+                          ? 'Không tìm thấy bản ghi tuyển sinh nào khớp bộ lọc hiện tại.'
+                          : 'No admission records match your current filters.'}
                     </p>
-                    <button
-                      type="button"
-                      onClick={handleResetFilters}
-                      className="cv-btn cv-btn--tonal !min-h-[44px]"
-                    >
-                      <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                      <span>{t.admissions.clearAllFilters}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {otherYearsCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setFilters((p) => ({ ...p, year: 'all' }))}
+                          className="cv-btn cv-btn--filled !min-h-[44px]"
+                        >
+                          <span>
+                            {vi
+                              ? `Xem tất cả các năm (${otherYearsCount})`
+                              : `View all years (${otherYearsCount})`}
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleResetFilters}
+                        className="cv-btn cv-btn--tonal !min-h-[44px]"
+                      >
+                        <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                        <span>{t.admissions.clearAllFilters}</span>
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   visibleRecords.map((rawRec) => {
                     const rec = localizeAdmissionRecord(rawRec, language);
-                    const rawUni = UNIVERSITIES_DATA.find(
-                      (u) => u.id === rawRec.universityId,
-                    );
+                    const rawUni = uniById.get(rawRec.universityId);
                     const uni = rawUni ? localizeUniversity(rawUni, language) : undefined;
                     const campusLoc = admissionCampus(rawRec, rawUni);
                     const scoreMeta = getScoreMetadata(rawRec, language);
@@ -1519,26 +1683,43 @@ export const UniversityAdmissionsView: React.FC<UniversityAdmissionsViewProps> =
                       <tr>
                         <td colSpan={10} className="p-8 text-center space-y-3">
                           <div className="text-slate-500">
-                            {vi
-                              ? 'Không tìm thấy dữ liệu nào phù hợp với bộ lọc hiện tại.'
-                              : 'No admission records match your current filters.'}
+                            {otherYearsCount > 0
+                              ? vi
+                                ? `Không có bản ghi năm ${filters.year} cho bộ lọc này, nhưng có ${otherYearsCount} bản ghi ở các năm khác.`
+                                : `No ${filters.year} records match these filters, but ${otherYearsCount} records exist in other years.`
+                              : vi
+                                ? 'Không tìm thấy dữ liệu nào phù hợp với bộ lọc hiện tại.'
+                                : 'No admission records match your current filters.'}
                           </div>
-                          <button
-                            type="button"
-                            onClick={handleResetFilters}
-                            className="cv-btn cv-btn--tonal !min-h-[44px]"
-                          >
-                            <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                            <span>{t.admissions.clearAllFilters}</span>
-                          </button>
+                          <div className="flex flex-wrap items-center justify-center gap-2">
+                            {otherYearsCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setFilters((p) => ({ ...p, year: 'all' }))}
+                                className="cv-btn cv-btn--filled !min-h-[44px]"
+                              >
+                                <span>
+                                  {vi
+                                    ? `Xem tất cả các năm (${otherYearsCount})`
+                                    : `View all years (${otherYearsCount})`}
+                                </span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={handleResetFilters}
+                              className="cv-btn cv-btn--tonal !min-h-[44px]"
+                            >
+                              <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                              <span>{t.admissions.clearAllFilters}</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ) : (
                       visibleRecords.map((rawRec) => {
                         const rec = localizeAdmissionRecord(rawRec, language);
-                        const rawUni = UNIVERSITIES_DATA.find(
-                          (u) => u.id === rawRec.universityId,
-                        );
+                        const rawUni = uniById.get(rawRec.universityId);
                         const uni = rawUni
                           ? localizeUniversity(rawUni, language)
                           : undefined;

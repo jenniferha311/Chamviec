@@ -6,13 +6,17 @@ import { DEFAULT_PROFILE } from './utils/storage';
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, lazy, Suspense } from 'react';
 import { Navbar } from './components/Navbar';
 import { LabId, StudentProfile } from './types';
 import { isValidLabId } from './data/labRegistry';
 import { loadStudentProfile, saveStudentProfile } from './utils/storage';
 import { Sparkles, ShieldCheck, WifiOff } from 'lucide-react';
 import { useLanguage } from './i18n/LanguageContext';
+import { isNativeCapacitorApp } from './utils/capacitorBridge';
+import { useNativeShell } from './utils/useNativeShell';
+import { MotionConfig } from 'motion/react';
+import { KaioAmbientBackdrop, KaioToastProvider } from './components/kaio';
 
 const ChamAiChatbot = lazy(() => import('./components/ChamAiChatbot').then(m => ({ default: m.ChamAiChatbot })));
 
@@ -32,6 +36,9 @@ const PhuongAssistantModal = lazy(() => import('./components/PhuongAssistantModa
 export default function App() {
   const { t, language } = useLanguage();
   const { user } = useAuth();
+  // Android/iOS app shell only — web keeps its existing behaviour untouched.
+  const [isNativeApp] = useState(() => isNativeCapacitorApp());
+  useNativeShell(isNativeApp);
   const [profileReady, setProfileReady] = useState(true);
   const [profileError, setProfileError] = useState('');
   const [profile, setProfile] = useState<StudentProfile>(() => loadStudentProfile());
@@ -93,8 +100,56 @@ export default function App() {
     document.documentElement.dataset.theme = 'light';
   }, []);
 
+  // Native app: remember each bottom-nav tab's scroll position, like a real app's tab stack
+  const tabScrollRef = useRef<Record<string, number>>({});
+  const pendingScrollRestoreRef = useRef<number | null>(null);
+  const restoreTimerRef = useRef<number | null>(null);
+  const cancelScrollRestore = () => {
+    if (restoreTimerRef.current !== null) {
+      window.clearTimeout(restoreTimerRef.current);
+      restoreTimerRef.current = null;
+    }
+  };
+  useLayoutEffect(() => {
+    if (!isNativeApp || pendingScrollRestoreRef.current === null) return;
+    const target = pendingScrollRestoreRef.current;
+    pendingScrollRestoreRef.current = null;
+    cancelScrollRestore();
+    // Lazy views may need a few frames (or a chunk load) before they are tall enough to scroll.
+    // Stops as soon as the user touches/scrolls, so it never fights their own gesture.
+    let tries = 0;
+    const restore = () => {
+      restoreTimerRef.current = null;
+      window.scrollTo({ top: target, behavior: 'instant' as ScrollBehavior });
+      if (Math.abs(window.scrollY - target) > 4 && tries++ < 20) {
+        restoreTimerRef.current = window.setTimeout(restore, 50);
+      }
+    };
+    restore();
+    const stop = () => cancelScrollRestore();
+    window.addEventListener('touchstart', stop, { passive: true, once: true });
+    window.addEventListener('wheel', stop, { passive: true, once: true });
+    return () => {
+      cancelScrollRestore();
+      window.removeEventListener('touchstart', stop);
+      window.removeEventListener('wheel', stop);
+    };
+  }, [currentTab, isNativeApp]);
+
   // Synchronize tab state with URL query without losing lang parameter
-  const handleNavigateTab = (tab: string) => {
+  const handleNavigateTab = (tab: string, opts?: { fromBottomNav?: boolean }) => {
+    if (isNativeApp) {
+      cancelScrollRestore();
+      if (tab === currentTab) {
+        // Re-tapping the active tab scrolls back to its top (standard app behaviour)
+        setIsMoreOpen(false);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      tabScrollRef.current[currentTab] = window.scrollY;
+      const saved = opts?.fromBottomNav ? tabScrollRef.current[tab] : undefined;
+      pendingScrollRestoreRef.current = saved ?? 0;
+    }
     setCurrentTab(tab);
     setIsMoreOpen(false);
     pushTabHistory(tab);
@@ -106,7 +161,7 @@ export default function App() {
       url.searchParams.set('tab', tab);
       window.history.pushState({}, '', url.toString());
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!isNativeApp) window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   useEffect(() => {
@@ -263,7 +318,14 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-dvh flex flex-col bg-(--md-sys-color-surface) text-(--md-sys-color-on-surface) font-(family-name:--font-body)">
+    <MotionConfig reducedMotion="user">
+      <KaioToastProvider>
+        {isNativeApp && <KaioAmbientBackdrop />}
+        <div
+          className={`min-h-dvh flex flex-col ${
+            isNativeApp ? 'bg-transparent relative z-0' : 'bg-(--md-sys-color-surface)'
+          } text-(--md-sys-color-on-surface) font-(family-name:--font-body)`}
+        >
       {/* Top Navigation */}
       <Navbar
         currentTab={currentTab}
@@ -295,7 +357,22 @@ export default function App() {
       {profileError && <p role="alert" className="p-3 text-rose-700">{profileError}</p>}
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-8 pb-8">
-        <Suspense fallback={<p role="status" className="py-10 text-center text-(--md-sys-color-on-surface-variant)">{language === 'vi' ? 'Đang tải…' : 'Loading…'}</p>}>
+        <Suspense
+          fallback={
+            isNativeApp ? (
+              <div role="status" className="cv-view-skeleton" aria-label={language === 'vi' ? 'Đang tải…' : 'Loading…'}>
+                <span className="cv-view-skeleton__block cv-view-skeleton__block--hero" />
+                <span className="cv-view-skeleton__block cv-view-skeleton__block--line" />
+                <span className="cv-view-skeleton__block cv-view-skeleton__block--line cv-view-skeleton__block--short" />
+                <span className="cv-view-skeleton__block cv-view-skeleton__block--card" />
+                <span className="cv-view-skeleton__block cv-view-skeleton__block--card" />
+              </div>
+            ) : (
+              <p role="status" className="py-10 text-center text-(--md-sys-color-on-surface-variant)">{language === 'vi' ? 'Đang tải…' : 'Loading…'}</p>
+            )
+          }
+        >
+        <div key={currentTab} className="cv-tab-view">
         {currentTab === 'home' && (
           <HomeView
             onStartDiscovery={() => handleNavigateTab('profile')}
@@ -376,6 +453,7 @@ export default function App() {
         {currentTab === 'privacy' && (
           <PrivacyPolicyView onBack={() => handleNavigateTab('home')} />
         )}
+        </div>
         </Suspense>
       </main>
 
@@ -444,7 +522,7 @@ export default function App() {
       </Suspense>
 
       {/* Footer */}
-      <footer className="mt-auto pt-4 pb-[calc(88px+env(safe-area-inset-bottom))] md:pt-8 md:pb-8 text-xs border-t bg-(--md-sys-color-surface-container-low) border-(--md-sys-color-outline-variant) text-(--md-sys-color-on-surface-variant)">
+      <footer className="cv-app-footer mt-auto pt-4 pb-[calc(88px+env(safe-area-inset-bottom))] md:pt-8 md:pb-8 text-xs border-t bg-(--md-sys-color-surface-container-low) border-(--md-sys-color-outline-variant) text-(--md-sys-color-on-surface-variant)">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
           {/* Compact mobile footer */}
           <div className="md:hidden space-y-1.5">
@@ -529,6 +607,8 @@ export default function App() {
           </div>
         </div>
       </footer>
-    </div>
+        </div>
+      </KaioToastProvider>
+    </MotionConfig>
   );
 }

@@ -97,10 +97,17 @@ export const ADMISSION_EXAM_METHODS: AdmissionExamMethodOption[] = [
   },
   {
     id: 'SPT',
-    labelVi: 'Đánh giá năng lực ĐH Sư phạm (SPT)',
-    labelEn: 'HNUE Aptitude Test (SPT)',
-    shortVi: 'SPT',
-    shortEn: 'SPT',
+    labelVi: 'Đánh giá năng lực ĐH Sư phạm (SPT / H-SCA)',
+    labelEn: 'Pedagogical University Aptitude Test (SPT / H-SCA)',
+    shortVi: 'SPT / H-SCA',
+    shortEn: 'SPT / H-SCA',
+  },
+  {
+    id: 'VSAT',
+    labelVi: 'Đánh giá đầu vào đại học trên máy tính (V-SAT)',
+    labelEn: 'Computer-Based University Entrance Assessment (V-SAT)',
+    shortVi: 'V-SAT',
+    shortEn: 'V-SAT',
   },
   {
     id: 'COMBINED',
@@ -153,11 +160,14 @@ export function classifyAdmissionMethod(
   if (/\bTSA\b|đánh giá tư duy/i.test(text)) {
     return 'TSA';
   }
-  if (/\bSPT\b|đánh giá năng lực\s*(?:đhsp|sư phạm)/i.test(text)) {
+  if (/\bV-?SAT\b|đánh giá đầu vào đại học trên máy tính/i.test(text)) {
+    return 'VSAT';
+  }
+  if (/\bSPT\b|\bH-?SCA\b|đánh giá năng lực\s*(?:đhsp|sư phạm|chuyên biệt)/i.test(text)) {
     return 'SPT';
   }
   if (
-    /kết hợp|tổng hợp|tích hợp|CCNNQT|chứng chỉ ngoại ngữ|chứng chỉ đánh giá năng lực quốc tế|\(PT2,3,4,5\)/i.test(
+    /kết hợp|tổng hợp|tích hợp|CCNNQT|chứng chỉ ngoại ngữ|chứng chỉ đánh giá năng lực quốc tế|\b(?:SAT|ACT|A-?Level|IB|IELTS)\b|\(PT2,3,4,5\)/i.test(
       text,
     )
   ) {
@@ -179,10 +189,15 @@ const NON_COMBINATION_EXAM_TOKENS = new Set([
   'DGNL',
   'ĐGNL',
   'SPT',
+  'HSCA',
+  'H-SCA',
+  'VSAT',
+  'V-SAT',
   'VACT',
   'V-ACT',
   'SAT',
   'ACT',
+  'IB',
   'IELTS',
   'TOEFL',
   'THPT',
@@ -278,7 +293,7 @@ export function isThptComparable(record: AdmissionRecord): boolean {
   }
   const methodText = record.method || '';
   if (
-    /(?:học bạ|kết quả học tập|kết hợp|tích hợp|tổng hợp|\bHSA\b|\bTSA\b|\bV-?ACT\b|\bSPT\b|đánh giá năng lực|đánh giá tư duy|chứng chỉ|\(PT2,3,4,5\))/i.test(
+    /(?:học bạ|kết quả học tập|kết hợp|tích hợp|tổng hợp|\bHSA\b|\bTSA\b|\bV-?ACT\b|\bV-?SAT\b|\bSPT\b|\bH-?SCA\b|\bSAT\b|\bACT\b|\bIB\b|A-?Level|đánh giá năng lực|đánh giá tư duy|đánh giá đầu vào|chứng chỉ|\(PT2,3,4,5\))/i.test(
       methodText,
     )
   ) {
@@ -358,21 +373,74 @@ export function isUnknownCampusLocation(location: { province: string | null }): 
 }
 
 const CAMPUS_LOCATION_RULES: Array<{ pattern: RegExp; province: string; region: 'Miền Bắc' | 'Miền Trung' | 'Miền Nam' }> = [
+  // MIỀN BẮC (25 tỉnh / thành phố)
   { pattern: /\bha noi\b|\bhoa lac\b|\bcau giay\b|\bhai ba trung\b|\bdong da\b|\bgia lam\b/i, province: 'Hà Nội', region: 'Miền Bắc' },
-  { pattern: /\btp\.?\s*hcm\b|\bho chi minh\b|\bthu duc\b|\bdi an\b|\bquan 1\b|\bquan 3\b|\bquan 5\b|\bquan 7\b|\bquan 10\b/i, province: 'TP. Hồ Chí Minh', region: 'Miền Nam' },
-  { pattern: /\bda nang\b|\blien chieu\b/i, province: 'Đà Nẵng', region: 'Miền Trung' },
-  { pattern: /\bcan tho\b|\bninh kieu\b|\bhoa an\b/i, province: 'Cần Thơ', region: 'Miền Nam' },
-  { pattern: /\bquang ninh\b|\buong bi\b/i, province: 'Quảng Ninh', region: 'Miền Bắc' },
-  { pattern: /\bthanh hoa\b/i, province: 'Thanh Hóa', region: 'Miền Trung' },
-  { pattern: /\bthai nguyen\b/i, province: 'Thái Nguyên', region: 'Miền Bắc' },
   { pattern: /\bhai phong\b/i, province: 'Hải Phòng', region: 'Miền Bắc' },
-  { pattern: /\bthua thien hue\b|\btp\.?\s*hue\b|\bhue\b/i, province: 'Thừa Thiên Huế', region: 'Miền Trung' },
+  { pattern: /\bquang ninh\b|\buong bi\b|\bha long\b|\bcam pha\b/i, province: 'Quảng Ninh', region: 'Miền Bắc' },
+  { pattern: /\bthai nguyen\b/i, province: 'Thái Nguyên', region: 'Miền Bắc' },
+  { pattern: /\bvinh phuc\b|\bvinh yen\b|\bphuc yen\b/i, province: 'Vĩnh Phúc', region: 'Miền Bắc' },
+  { pattern: /\bbac ninh\b|\btu son\b/i, province: 'Bắc Ninh', region: 'Miền Bắc' },
+  { pattern: /\bbac giang\b/i, province: 'Bắc Giang', region: 'Miền Bắc' },
+  { pattern: /\bhai duong\b|\bchi linh\b/i, province: 'Hải Dương', region: 'Miền Bắc' },
+  { pattern: /\bhung yen\b|\bmy hao\b|\bkhoai chau\b/i, province: 'Hưng Yên', region: 'Miền Bắc' },
+  { pattern: /\bnam dinh\b/i, province: 'Nam Định', region: 'Miền Bắc' },
+  { pattern: /\bthai binh\b/i, province: 'Thái Bình', region: 'Miền Bắc' },
+  { pattern: /\bha nam\b|\bphu ly\b/i, province: 'Hà Nam', region: 'Miền Bắc' },
+  { pattern: /\bninh binh\b|\btam diep\b/i, province: 'Ninh Bình', region: 'Miền Bắc' },
+  { pattern: /\bphu tho\b|\bviet tri\b/i, province: 'Phú Thọ', region: 'Miền Bắc' },
+  { pattern: /\bhoa binh\b/i, province: 'Hòa Bình', region: 'Miền Bắc' },
+  { pattern: /\bson la\b/i, province: 'Sơn La', region: 'Miền Bắc' },
+  { pattern: /\bdien bien\b/i, province: 'Điện Biên', region: 'Miền Bắc' },
+  { pattern: /\blai chau\b/i, province: 'Lai Châu', region: 'Miền Bắc' },
+  { pattern: /\blao cai\b|\bsa pa\b/i, province: 'Lào Cai', region: 'Miền Bắc' },
+  { pattern: /\byen bai\b/i, province: 'Yên Bái', region: 'Miền Bắc' },
+  { pattern: /\bha giang\b/i, province: 'Hà Giang', region: 'Miền Bắc' },
+  { pattern: /\bcao bang\b/i, province: 'Cao Bằng', region: 'Miền Bắc' },
+  { pattern: /\bbac kan\b|\bbac can\b/i, province: 'Bắc Kạn', region: 'Miền Bắc' },
+  { pattern: /\blang son\b/i, province: 'Lạng Sơn', region: 'Miền Bắc' },
+  { pattern: /\btuyen quang\b/i, province: 'Tuyên Quang', region: 'Miền Bắc' },
+
+  // MIỀN TRUNG & TÂY NGUYÊN (19 tỉnh / thành phố)
+  { pattern: /\bthanh hoa\b|\bsam son\b/i, province: 'Thanh Hóa', region: 'Miền Trung' },
+  { pattern: /\bnghe an\b|\btp\.?\s*vinh(?!\s+(?:yen|long|phuc|ninh|loc|bao|tuong|thanh))\b|\bthanh pho vinh(?!\s+(?:yen|long|phuc))\b|\bdh vinh\b|\bcua lo\b|^vinh$/i, province: 'Nghệ An', region: 'Miền Trung' },
+  { pattern: /\bha tinh\b/i, province: 'Hà Tĩnh', region: 'Miền Trung' },
+  { pattern: /\bquang binh\b|\bdong hoi\b/i, province: 'Quảng Bình', region: 'Miền Trung' },
+  { pattern: /\bquang tri\b|\bdong ha\b/i, province: 'Quảng Trị', region: 'Miền Trung' },
+  { pattern: /\bthua thien hue\b|\bthanh pho hue\b|\btp\.?\s*hue\b|\bhue\b/i, province: 'Thừa Thiên Huế', region: 'Miền Trung' },
+  { pattern: /\bda nang\b|\blien chieu\b|\bngu hanh son\b|\bhai chau\b/i, province: 'Đà Nẵng', region: 'Miền Trung' },
+  { pattern: /\bquang nam\b|\btam ky\b|\bhoi an\b/i, province: 'Quảng Nam', region: 'Miền Trung' },
+  { pattern: /\bquang ngai\b/i, province: 'Quảng Ngãi', region: 'Miền Trung' },
   { pattern: /\bbinh dinh\b|\bquy nhon\b/i, province: 'Bình Định', region: 'Miền Trung' },
-  { pattern: /\bvinh long\b/i, province: 'Vĩnh Long', region: 'Miền Nam' },
-  { pattern: /\bsoc trang\b/i, province: 'Sóc Trăng', region: 'Miền Nam' },
-  { pattern: /\bhau giang\b/i, province: 'Hậu Giang', region: 'Miền Nam' },
+  { pattern: /\bphu yen\b|\btuy hoa\b/i, province: 'Phú Yên', region: 'Miền Trung' },
+  { pattern: /\bkhanh hoa\b|\bnha trang\b|\bcam ranh\b/i, province: 'Khánh Hòa', region: 'Miền Trung' },
+  { pattern: /\bninh thuan\b|\bphan rang\b/i, province: 'Ninh Thuận', region: 'Miền Trung' },
+  { pattern: /\bbinh thuan\b|\bphan thiet\b/i, province: 'Bình Thuận', region: 'Miền Trung' },
+  { pattern: /\bkon tum\b/i, province: 'Kon Tum', region: 'Miền Trung' },
+  { pattern: /\bgia lai\b|\bpleiku\b/i, province: 'Gia Lai', region: 'Miền Trung' },
   { pattern: /\bdak lak\b|\bbuon ma thuot\b/i, province: 'Đắk Lắk', region: 'Miền Trung' },
-  { pattern: /\bkhanh hoa\b|\bnha trang\b/i, province: 'Khánh Hòa', region: 'Miền Trung' },
+  { pattern: /\bdak nong\b|\bgia nghia\b/i, province: 'Đắk Nông', region: 'Miền Trung' },
+  { pattern: /\blam dong\b|\bda lat\b|\bbao loc\b/i, province: 'Lâm Đồng', region: 'Miền Trung' },
+
+  // MIỀN NAM & ĐBSCL (19 tỉnh / thành phố)
+  { pattern: /\btp\.?\s*hcm\b|\bho chi minh\b|\bthu duc\b|\bdi an\b|\bquan 1\b|\bquan 3\b|\bquan 5\b|\bquan 7\b|\bquan 10\b/i, province: 'TP. Hồ Chí Minh', region: 'Miền Nam' },
+  { pattern: /\bbinh duong\b|\bthu dau mot\b|\bthuan an\b|\bben cat\b|\btan uyen\b/i, province: 'Bình Dương', region: 'Miền Nam' },
+  { pattern: /\bdong nai\b|\bbien hoa\b|\blong khanh\b/i, province: 'Đồng Nai', region: 'Miền Nam' },
+  { pattern: /\bba ria\b|\bvung tau\b/i, province: 'Bà Rịa - Vũng Tàu', region: 'Miền Nam' },
+  { pattern: /\bbinh phuoc\b|\bdong xoai\b/i, province: 'Bình Phước', region: 'Miền Nam' },
+  { pattern: /\btay ninh\b/i, province: 'Tây Ninh', region: 'Miền Nam' },
+  { pattern: /\blong an\b|\btan an\b/i, province: 'Long An', region: 'Miền Nam' },
+  { pattern: /\btien giang\b|\bmy tho\b/i, province: 'Tiền Giang', region: 'Miền Nam' },
+  { pattern: /\bben tre\b/i, province: 'Bến Tre', region: 'Miền Nam' },
+  { pattern: /\btra vinh\b/i, province: 'Trà Vinh', region: 'Miền Nam' },
+  { pattern: /\bvinh long\b/i, province: 'Vĩnh Long', region: 'Miền Nam' },
+  { pattern: /\bdong thap\b|\bcao lanh\b|\bsa dec\b/i, province: 'Đồng Tháp', region: 'Miền Nam' },
+  { pattern: /\ban giang\b|\blong xuyen\b|\bchau doc\b/i, province: 'An Giang', region: 'Miền Nam' },
+  { pattern: /\bkien giang\b|\brach gia\b|\bphu quoc\b/i, province: 'Kiên Giang', region: 'Miền Nam' },
+  { pattern: /\bcan tho\b|\bninh kieu\b|\bhoa an\b/i, province: 'Cần Thơ', region: 'Miền Nam' },
+  { pattern: /\bhau giang\b|\bvi thanh\b/i, province: 'Hậu Giang', region: 'Miền Nam' },
+  { pattern: /\bsoc trang\b/i, province: 'Sóc Trăng', region: 'Miền Nam' },
+  { pattern: /\bbac lieu\b/i, province: 'Bạc Liêu', region: 'Miền Nam' },
+  { pattern: /\bca mau\b/i, province: 'Cà Mau', region: 'Miền Nam' },
 ];
 
 /**
@@ -403,7 +471,7 @@ export function categoryFromMoetCode(rawCode: string | undefined | null): string
   const field3 = code.slice(0, 3);
   if (field3 === '714') return 'su-pham';
   if (field3 === '772') return 'suc-khoe';
-  if (field3 === '734' || field3 === '781') return 'kinh-te';
+  if (field3 === '734' || field3 === '781' || field3 === '784') return 'kinh-te';
   if (code.startsWith('73101')) return 'kinh-te'; // Kinh tế, Kinh tế quốc tế, Kinh tế số...
   if (['721', '722', '731', '732', '738', '776'].includes(field3)) return 'xa-hoi';
   if (['762', '764', '785'].includes(field3) || code === '7520320' || code === '7420201') {

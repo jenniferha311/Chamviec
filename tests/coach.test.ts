@@ -138,7 +138,7 @@ test('full trial flow: Điều phối vận hành -> Chăm sóc khách hàng -> 
 
     const askUnknownCutoff = await handleCoach({
       action: 'ask',
-      question: 'Điểm chuẩn ngành Vũ trụ học Trường XYZ năm 2026 lấy bao nhiêu điểm?',
+      question: 'Điểm chuẩn ngành Thuật giả kim Trường XYZ năm 2026 lấy bao nhiêu điểm?',
       progress: submit2Body.progress,
       useGemini: false,
     });

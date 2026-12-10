@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { CAREERS_DATA } from '../src/data/careers.ts';
 import { CAREER_TAXONOMY_GROUPS, VALID_CAREER_GROUP_IDS } from '../src/data/careerTaxonomy.ts';
 import { MAJORS_DATA } from '../src/data/majors.ts';
-import { UNIVERSITIES_DATA } from '../src/data/admissions.ts';
+import { UNIVERSITIES_DATA, hydrateAdmissionRecord } from '../src/data/admissions.ts';
 import { LAB_REGISTRY, hasAvailable3DLab } from '../src/data/labRegistry.ts';
 import {
   getUnmappedPrograms,
@@ -101,9 +101,11 @@ export interface CatalogAuditReport {
 
 export function runCatalogAudit(): CatalogAuditReport {
   const manifest = JSON.parse(readFileSync('public/data/admissions/manifest.json', 'utf8'));
-  const records: AdmissionRecord[] = JSON.parse(
+  const uniById = new Map(UNIVERSITIES_DATA.map((u) => [u.id, u]));
+  const rawRecords: any[] = JSON.parse(
     readFileSync(`public/data/admissions/${manifest.files.records.path}`, 'utf8'),
   );
+  const records: AdmissionRecord[] = rawRecords.map((r) => hydrateAdmissionRecord(r, uniById));
   const programs: UniversityProgram[] = JSON.parse(
     readFileSync(`public/data/admissions/${manifest.files.programs.path}`, 'utf8'),
   );
@@ -194,7 +196,6 @@ export function runCatalogAudit(): CatalogAuditReport {
   }).map((lab) => `${lab.labId}:${lab.thumbnail}`);
 
   // 5. Admissions quality
-  const uniById = new Map(UNIVERSITIES_DATA.map((u) => [u.id, u]));
   let thptComparableRecords = 0;
   let unknownScaleRecords = 0;
   let unknownCampusRecords = 0;
@@ -260,7 +261,7 @@ export function runCatalogAudit(): CatalogAuditReport {
   if (nonStandardCombosLeaked.size) failures.push(`Non-standard combinations leaked: ${Array.from(nonStandardCombosLeaked).join(', ')}`);
 
   return {
-    generatedAt: '2026-12-06',
+    generatedAt: '2026-12-09',
     passed: failures.length === 0,
     failures,
     counts: {
@@ -349,13 +350,14 @@ export function renderMarkdownAuditReport(audit: CatalogAuditReport): string {
     )
     .join('\n');
 
+  const snapshotVersion = JSON.parse(readFileSync('public/data/admissions/manifest.json', 'utf8')).version;
   return `# Báo cáo Kiểm toán Dữ liệu CHẠM VIỆC (Trước & Sau Chuẩn hóa)
 
 - **Ngày kiểm toán:** ${audit.generatedAt}
 - **Nhánh triển khai:** \`main\` (nền so sánh: commit \`adea15a\`)
 - **Trạng thái kiểm tra tự động (\`npx tsx scripts/auditCatalogData.ts\`):** ${audit.passed ? '**ĐẠT (0 lỗi toàn vẹn)**' : `**CHƯA ĐẠT (${audit.failures.length} lỗi)**`}
 - **Nguồn đối chiếu ngành chuẩn:** Thông tư 09/2022/TT-BGDĐT (\`https://vanban.chinhphu.vn/?docid=205986&pageid=27160\`)
-- **Snapshot tuyển sinh:** \`20261107\` (SHA-256 kiểm khớp 100% với \`public/data/admissions/manifest.json\`, không chỉnh sửa hash gốc)
+- **Snapshot tuyển sinh:** \`${snapshotVersion}\` (SHA-256 kiểm khớp 100% với \`public/data/admissions/manifest.json\`, không chỉnh sửa hash gốc)
 
 ---
 
@@ -374,12 +376,12 @@ export function renderMarkdownAuditReport(audit: CatalogAuditReport): string {
 | Nghề \`has3D: true\` nhưng không có phòng 3D khả dụng | Không kiểm soát tự động | **${audit.taxonomyAndIntegrity.has3DWithoutAvailableLab.length}** (${audit.counts.careersWithHas3D} nghề ↔ ${audit.counts.available3DLabs} phòng 3D) | Đồng bộ 100% từ \`src/data/labRegistry.ts\` |
 | Ảnh thumbnail phòng 3D bị thiếu trên đĩa | Không kiểm soát tự động | **${audit.taxonomyAndIntegrity.missingLabThumbnails.length}** (${audit.counts.available3DLabs - audit.taxonomyAndIntegrity.missingLabThumbnails.length}/${audit.counts.available3DLabs} ảnh hợp lệ) | Kiểm tra trực tiếp file \`public/assets/labs/*.webp\` |
 | Kỳ thi (TSA/HSA/ĐGNL/SPT) lẫn vào danh sách tổ hợp môn | **Có (TSA, ĐGNL trong dropdown tổ hợp)** | **${audit.admissionsQuality.nonStandardCombosLeaked.length}** | Tách biệt \`classifyAdmissionMethod\` và \`extractSubjectCombinations\` |
-| Ánh xạ \`UniversityProgram\` (978 mục) bằng quy tắc xác minh | Chưa có (dùng substring 2 chiều) | **${audit.programMapping.mapped}/${audit.programMapping.total}** (\`${audit.programMapping.exactCode}\` mã chuẩn + \`${audit.programMapping.verifiedOverride}\` đối chiếu mã trường) | ${audit.programMapping.unmapped} mục chưa ánh xạ được gắn trạng thái rõ, vẫn xem được ở bộ lọc Tất cả |
-| Toàn vẹn SHA-256 snapshot tuyển sinh \`20261107\` | Khớp | **${audit.taxonomyAndIntegrity.snapshotHashMismatches.length === 0 ? 'Khớp 100%' : 'Lệch'}** | Không sửa file snapshot gốc |
+| Ánh xạ \`UniversityProgram\` (${audit.programMapping.total} mục) bằng quy tắc xác minh | Chưa có (dùng substring 2 chiều) | **${audit.programMapping.mapped}/${audit.programMapping.total}** (\`${audit.programMapping.exactCode}\` mã chuẩn + \`${audit.programMapping.verifiedOverride}\` đối chiếu mã trường) | ${audit.programMapping.unmapped} mục chưa ánh xạ được gắn trạng thái rõ, vẫn xem được ở bộ lọc Tất cả |
+| Toàn vẹn SHA-256 snapshot tuyển sinh \`${snapshotVersion}\` | Khớp | **${audit.taxonomyAndIntegrity.snapshotHashMismatches.length === 0 ? 'Khớp 100%' : 'Lệch'}** | Không sửa file snapshot gốc |
 
 ---
 
-## 2. Phân loại & chất lượng dữ liệu Tuyển sinh (Snapshot \`20261107\`)
+## 2. Phân loại & chất lượng dữ liệu Tuyển sinh (Snapshot \`${snapshotVersion}\`)
 
 - Tổng bản ghi điểm: **${audit.counts.admissionRecords}** (Nguồn chính thức trường: **${audit.admissionsQuality.officialRecords}**, Nguồn tham khảo: **${audit.admissionsQuality.referenceRecords}**)
 - Bản ghi tương thích so sánh điểm thi THPT thang 30 (\`isThptComparable\`): **${audit.admissionsQuality.thptComparableRecords}**

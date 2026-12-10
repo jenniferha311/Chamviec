@@ -24,9 +24,18 @@ import {
   Calendar,
 } from 'lucide-react';
 import { CAREERS_DATA } from '../data/careers';
+import { UNIVERSITIES_DATA, UNIVERSITY_PROGRAMS } from '../data/admissions';
+import { LAB_REGISTRY } from '../data/labRegistry';
 import { VIDEO_STORIES_DATA } from '../data/videoStories';
 import { useLanguage } from '../i18n/LanguageContext';
 import { localizeCareer, localizeVideoStory } from '../utils/i18nData';
+import { isNativeCapacitorApp } from '../utils/capacitorBridge';
+import {
+  KaioPressScale,
+  KaioRollingCounter,
+  KaioStaggeredGroup,
+  KaioStaggeredItem,
+} from './kaio';
 
 interface HomeViewProps {
   onStartDiscovery: () => void;
@@ -62,6 +71,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const { language, t } = useLanguage();
   useCatalogVersion();
+  const [isNativeApp] = useState(() => isNativeCapacitorApp());
   const isEn = language === 'en';
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
 
@@ -204,9 +214,44 @@ export const HomeView: React.FC<HomeViewProps> = ({
     },
   ];
 
-  return (
-    <div className="space-y-12 sm:space-y-16 pb-8 font-(family-name:--font-body)">
-      {/* 1. HERO */}
+  const nativeMetrics = isNativeApp
+    ? [
+        {
+          key: 'unis',
+          value: UNIVERSITIES_DATA.length,
+          suffix: '',
+          label: isEn ? 'Universities' : 'Trường ĐH & HV',
+          icon: <GraduationCap className="w-4 h-4" aria-hidden="true" />,
+          onClick: onViewAdmissions,
+        },
+        {
+          key: 'careers',
+          value: CAREERS_DATA.length,
+          suffix: '+',
+          label: isEn ? 'Careers' : 'Nghề thực chứng',
+          icon: <Briefcase className="w-4 h-4" aria-hidden="true" />,
+          onClick: onViewRecommendations,
+        },
+        {
+          key: 'labs',
+          value: LAB_REGISTRY.length,
+          suffix: '',
+          label: isEn ? '3D Studios' : 'Xưởng 3D',
+          icon: <Wrench className="w-4 h-4" aria-hidden="true" />,
+          onClick: onExploreTasks,
+        },
+        {
+          key: 'programs',
+          value: UNIVERSITY_PROGRAMS.length || 4606,
+          suffix: '',
+          label: isEn ? 'Degree Programs' : 'Ngành tuyển sinh',
+          icon: <Building2 className="w-4 h-4" aria-hidden="true" />,
+          onClick: onViewAdmissions,
+        },
+      ]
+    : [];
+
+  const heroSection = (
       <section
         className="md-tone-host relative overflow-hidden rounded-[28px] text-white"
         style={{ background: 'linear-gradient(135deg, #0b3c5d 0%, #0f5c57 100%)' }}
@@ -241,29 +286,35 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </p>
 
             <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 pt-1">
-              <button
-                onClick={onStartDiscovery}
-                className="cv-btn w-full sm:w-auto bg-(--cv-amber-container) text-(--cv-on-amber-container) font-bold"
-              >
-                <Compass className="w-5 h-5" aria-hidden="true" />
-                <span>{t.home.ctaStart}</span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </button>
-              <div className="grid grid-cols-2 sm:flex gap-2.5 sm:gap-3">
+              <KaioPressScale enabled={isNativeApp} haptic="action">
                 <button
-                  onClick={onExploreTasks}
-                  className="cv-btn bg-white/15 text-white px-4 sm:px-5"
+                  onClick={onStartDiscovery}
+                  className="cv-btn w-full sm:w-auto bg-(--cv-amber-container) text-(--cv-on-amber-container) font-bold"
                 >
-                  <Wrench className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{t.home.ctaSimulate}</span>
+                  <Compass className="w-5 h-5" aria-hidden="true" />
+                  <span>{t.home.ctaStart}</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </button>
-                <button
-                  onClick={onViewAdmissions}
-                  className="cv-btn text-white px-4 sm:px-5 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.5)]"
-                >
-                  <GraduationCap className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{t.home.ctaAdmissions}</span>
-                </button>
+              </KaioPressScale>
+              <div className={isNativeApp ? 'grid grid-cols-1 min-[400px]:grid-cols-2 sm:flex gap-2.5 sm:gap-3' : 'grid grid-cols-2 sm:flex gap-2.5 sm:gap-3'}>
+                <KaioPressScale enabled={isNativeApp} haptic="selection">
+                  <button
+                    onClick={onExploreTasks}
+                    className={`cv-btn w-full sm:w-auto bg-white/15 text-white ${isNativeApp ? 'py-3 px-4 sm:px-5' : 'px-4 sm:px-5'}`}
+                  >
+                    <Wrench className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{t.home.ctaSimulate}</span>
+                  </button>
+                </KaioPressScale>
+                <KaioPressScale enabled={isNativeApp} haptic="selection">
+                  <button
+                    onClick={onViewAdmissions}
+                    className={`cv-btn w-full sm:w-auto text-white ${isNativeApp ? 'py-3 px-4 sm:px-5' : 'px-4 sm:px-5'} shadow-[inset_0_0_0_1px_rgb(255_255_255/0.5)]`}
+                  >
+                    <GraduationCap className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{t.home.ctaAdmissions}</span>
+                  </button>
+                </KaioPressScale>
               </div>
             </div>
 
@@ -330,6 +381,49 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
       </section>
+  );
+
+  return (
+    <div className="space-y-12 sm:space-y-16 pb-8 font-(family-name:--font-body)">
+      {/* 1. HERO (+ 2x2 metrics grid on native app) */}
+      {isNativeApp ? (
+        <KaioStaggeredGroup className="space-y-4">
+          <KaioStaggeredItem>{heroSection}</KaioStaggeredItem>
+          <section
+            aria-label={isEn ? 'Platform highlights' : 'Số liệu nổi bật'}
+            className="grid grid-cols-2 gap-3"
+          >
+            {nativeMetrics.map((metric) => (
+              <KaioStaggeredItem key={metric.key}>
+                <KaioPressScale haptic="selection" className="h-full">
+                  <button
+                    type="button"
+                    onClick={metric.onClick}
+                    className="cv-glass-card w-full h-full p-3.5 sm:p-4 text-left flex flex-col justify-between gap-2 min-h-[96px]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="w-9 h-9 rounded-xl bg-(--md-sys-color-primary-container) text-(--md-sys-color-on-primary-container) grid place-items-center shrink-0">
+                        {metric.icon}
+                      </span>
+                      <ArrowRight className="w-4 h-4 text-(--md-sys-color-primary) shrink-0" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <div className="cv-font-display text-xl sm:text-2xl font-extrabold text-(--md-sys-color-ink) leading-tight">
+                        <KaioRollingCounter value={metric.value} suffix={metric.suffix} />
+                      </div>
+                      <div className="text-xs sm:text-sm font-semibold text-(--md-sys-color-on-surface-variant) leading-snug mt-0.5">
+                        {metric.label}
+                      </div>
+                    </div>
+                  </button>
+                </KaioPressScale>
+              </KaioStaggeredItem>
+            ))}
+          </section>
+        </KaioStaggeredGroup>
+      ) : (
+        heroSection
+      )}
 
       {/* 2. FOUR-STEP JOURNEY */}
       <section className="space-y-6">
@@ -351,38 +445,41 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
           {journey.map((card) => (
-            <div
-              key={card.key}
-              {...tapProps(card.onClick)}
-              className="group cv-surface-card !rounded-[20px] overflow-hidden flex flex-col cursor-pointer min-h-12 active:scale-[0.99] transition-transform"
-            >
-              <div className="hidden md:block relative aspect-[16/10] overflow-hidden bg-(--md-sys-color-surface-container)">
-                <img
-                  src={card.img}
-                  alt={card.imgAlt}
-                  loading="lazy"
-                  className="w-full h-full object-cover"
-                />
-                <span className="absolute top-3 left-3 cv-eyebrow !bg-(--md-sys-color-surface-container-lowest) shadow-sm">
-                  {card.step}
-                </span>
-              </div>
-              <div className="p-3 sm:p-4 md:p-5 flex-1 flex flex-col justify-between gap-2 md:gap-4">
-                <div className="space-y-1.5 md:space-y-2">
-                  <span className="md:hidden block text-[11px] font-bold uppercase tracking-wide text-(--md-sys-color-primary)">
-                    {card.step.split('•')[0].trim()}
+            <KaioPressScale key={card.key} enabled={isNativeApp} haptic="selection" className="flex">
+              <div
+                {...tapProps(card.onClick)}
+                className={`group ${
+                  isNativeApp ? 'cv-glass-card' : 'cv-surface-card active:scale-[0.99] transition-transform'
+                } !rounded-[20px] w-full overflow-hidden flex flex-col cursor-pointer min-h-12`}
+              >
+                <div className="hidden md:block relative aspect-[16/10] overflow-hidden bg-(--md-sys-color-surface-container)">
+                  <img
+                    src={card.img}
+                    alt={card.imgAlt}
+                    loading="lazy"
+                    className="w-full h-full object-cover"
+                  />
+                  <span className="absolute top-3 left-3 cv-eyebrow !bg-(--md-sys-color-surface-container-lowest) shadow-sm">
+                    {card.step}
                   </span>
-                  <h3 className="cv-heading text-sm md:text-lg leading-snug line-clamp-3 md:line-clamp-none">{card.title}</h3>
-                  <p className="hidden md:block text-sm leading-relaxed text-(--md-sys-color-on-surface-variant) font-medium">
-                    {card.desc}
-                  </p>
                 </div>
-                <div className="inline-flex items-center gap-1.5 min-h-11 text-xs md:text-sm font-bold text-(--md-sys-color-primary)">
-                  <span>{card.cta}</span>
-                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                <div className="p-3 sm:p-4 md:p-5 flex-1 flex flex-col justify-between gap-2 md:gap-4">
+                  <div className="space-y-1.5 md:space-y-2">
+                    <span className="md:hidden block text-[11px] font-bold uppercase tracking-wide text-(--md-sys-color-primary)">
+                      {card.step.split('•')[0].trim()}
+                    </span>
+                    <h3 className="cv-heading text-sm md:text-lg leading-snug line-clamp-3 md:line-clamp-none">{card.title}</h3>
+                    <p className="hidden md:block text-sm leading-relaxed text-(--md-sys-color-on-surface-variant) font-medium">
+                      {card.desc}
+                    </p>
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 min-h-11 text-xs md:text-sm font-bold text-(--md-sys-color-primary)">
+                    <span>{card.cta}</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </div>
                 </div>
               </div>
-            </div>
+            </KaioPressScale>
           ))}
         </div>
       </section>
@@ -405,12 +502,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 : 'Không chỉ có Công nghệ thông tin hay Kinh tế, CHẠM VIỆC giới thiệu đầy đủ các lĩnh vực Sư phạm, Y dược, Kỹ thuật, Báo chí, Nghệ thuật, Luật và Nông nghiệp công nghệ cao.'}
             </p>
           </div>
-          <button onClick={onViewRecommendations} className="cv-btn cv-btn--tonal self-start md:self-auto shrink-0">
-            <Search className="w-4 h-4" aria-hidden="true" />
-            <span>
-              {isEn ? `View All ${CAREERS_DATA.length} Careers` : `Xem toàn bộ ${CAREERS_DATA.length} nghề`}
-            </span>
-          </button>
+          <KaioPressScale enabled={isNativeApp} haptic="selection">
+            <button onClick={onViewRecommendations} className="cv-btn cv-btn--tonal self-start md:self-auto shrink-0">
+              <Search className="w-4 h-4" aria-hidden="true" />
+              <span>
+                {isEn ? `View All ${CAREERS_DATA.length} Careers` : `Xem toàn bộ ${CAREERS_DATA.length} nghề`}
+              </span>
+            </button>
+          </KaioPressScale>
         </div>
 
         <div
@@ -421,39 +520,51 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {careerCategories.map((cat) => {
             const active = selectedCategory === cat.id;
             return (
-              <button
-                key={cat.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setSelectedCategory(cat.id)}
-                className="md-chip !h-auto min-h-11 !py-2 !text-(--md-sys-color-on-surface) aria-pressed:!bg-(--md-sys-color-primary) aria-pressed:!text-white !bg-(--md-sys-color-surface-container-lowest)"
-              >
-                {cat.icon}
-                <span>{cat.name}</span>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                    active
-                      ? 'bg-white/25 text-white'
-                      : 'bg-(--md-sys-color-surface-container) text-(--md-sys-color-on-surface-variant)'
-                  }`}
+              <KaioPressScale key={cat.id} enabled={isNativeApp} haptic="selection">
+                <button
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setSelectedCategory(cat.id)}
+                  className={
+                    isNativeApp
+                      ? 'cv-glass-chip text-[13px] font-semibold'
+                      : 'md-chip !h-auto min-h-11 !py-2 !text-(--md-sys-color-on-surface) aria-pressed:!bg-(--md-sys-color-primary) aria-pressed:!text-white !bg-(--md-sys-color-surface-container-lowest)'
+                  }
                 >
-                  {cat.count}
-                </span>
-              </button>
+                  {cat.icon}
+                  <span>{cat.name}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                      active
+                        ? 'bg-white/25 text-white'
+                        : 'bg-(--md-sys-color-surface-container) text-(--md-sys-color-on-surface-variant)'
+                    }`}
+                  >
+                    {cat.count}
+                  </span>
+                </button>
+              </KaioPressScale>
             );
           })}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {displayedCareers.map((career, idx) => (
-            <div
+            <KaioPressScale
               key={career.id}
-              {...tapProps(() => {
-                if (onSelectCategory) onSelectCategory(career.category);
-                else onViewRecommendations();
-              })}
-              className={`group cv-surface-card !rounded-[20px] p-4 sm:p-5 ${idx >= 4 ? 'hidden md:flex' : 'flex'} flex-col justify-between cursor-pointer min-w-0 active:scale-[0.99] transition-transform`}
+              enabled={isNativeApp}
+              haptic="selection"
+              className={idx >= 4 ? 'hidden md:flex' : 'flex'}
             >
+              <div
+                {...tapProps(() => {
+                  if (onSelectCategory) onSelectCategory(career.category);
+                  else onViewRecommendations();
+                })}
+                className={`group ${
+                  isNativeApp ? 'cv-glass-card' : 'cv-surface-card active:scale-[0.99] transition-transform'
+                } !rounded-[20px] p-4 sm:p-5 w-full flex flex-col justify-between cursor-pointer min-w-0`}
+              >
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="cv-eyebrow !min-h-0 !py-1 min-w-0 truncate">{career.categoryLabel}</span>
@@ -486,17 +597,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
                 </div>
               </div>
-            </div>
+              </div>
+            </KaioPressScale>
           ))}
         </div>
       </section>
 
       {/* 4. 3D LAB & ADMISSIONS 2026 */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        <div
-          {...tapProps(onExploreTasks)}
-          className="relative overflow-hidden rounded-[28px] bg-(--md-sys-color-ink) text-white p-5 sm:p-8 flex flex-col justify-between cursor-pointer"
-        >
+        <KaioPressScale enabled={isNativeApp} haptic="action" className="flex">
+          <div
+            {...tapProps(onExploreTasks)}
+            className="relative overflow-hidden rounded-[28px] bg-(--md-sys-color-ink) text-white p-5 sm:p-8 w-full flex flex-col justify-between cursor-pointer"
+          >
           <div className="space-y-4">
             <span className="cv-eyebrow !bg-white/15 !text-white">
               <Wrench className="w-4 h-4" aria-hidden="true" />
@@ -528,12 +641,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </span>
           </div>
-        </div>
+          </div>
+        </KaioPressScale>
 
-        <div
-          {...tapProps(onViewAdmissions)}
-          className="relative overflow-hidden rounded-[28px] bg-(--md-sys-color-primary) text-white p-5 sm:p-8 flex flex-col justify-between cursor-pointer"
-        >
+        <KaioPressScale enabled={isNativeApp} haptic="action" className="flex">
+          <div
+            {...tapProps(onViewAdmissions)}
+            className="relative overflow-hidden rounded-[28px] bg-(--md-sys-color-primary) text-white p-5 sm:p-8 w-full flex flex-col justify-between cursor-pointer"
+          >
           <div className="space-y-4">
             <span className="cv-eyebrow !bg-white/15 !text-white">
               <GraduationCap className="w-4 h-4" aria-hidden="true" />
@@ -565,7 +680,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </span>
           </div>
-        </div>
+          </div>
+        </KaioPressScale>
       </section>
 
       {/* 5. ENTERPRISE EXPERIENCE */}
@@ -592,19 +708,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   : 'Học sinh không chỉ làm trắc nghiệm trên máy mà còn có cơ hội đăng ký tham gia các đợt tham quan nhà máy (Factory Tour) và quan sát nghề nghiệp thực tế (Job Shadowing).'}
               </p>
             </div>
-            <button onClick={onViewEnterprise} className="cv-btn cv-btn--filled self-start md:self-auto shrink-0">
-              <span>{isEn ? 'View All Open Batches' : 'Xem tất cả đợt đăng ký'}</span>
-              <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </button>
+            <KaioPressScale enabled={isNativeApp} haptic="selection">
+              <button onClick={onViewEnterprise} className="cv-btn cv-btn--filled self-start md:self-auto shrink-0">
+                <span>{isEn ? 'View All Open Batches' : 'Xem tất cả đợt đăng ký'}</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </KaioPressScale>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {featuredEnterprises.map((batch, idx) => (
-              <div
+              <KaioPressScale
                 key={batch.id}
-                {...tapProps(onViewEnterprise)}
-                className={`cv-tonal-card !rounded-[20px] p-4 sm:p-5 ${idx >= 2 ? 'hidden md:flex' : 'flex'} flex-col justify-between gap-4 cursor-pointer min-w-0 active:scale-[0.99] transition-transform`}
+                enabled={isNativeApp}
+                haptic="selection"
+                className={idx >= 2 ? 'hidden md:flex' : 'flex'}
               >
+                <div
+                  {...tapProps(onViewEnterprise)}
+                  className={`${
+                    isNativeApp ? 'cv-glass-card' : 'cv-tonal-card active:scale-[0.99] transition-transform'
+                  } !rounded-[20px] p-4 sm:p-5 w-full flex flex-col justify-between gap-4 cursor-pointer min-w-0`}
+                >
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="cv-eyebrow !min-h-0 !py-1">{batch.badge}</span>
@@ -640,6 +765,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
                 </div>
               </div>
+              </KaioPressScale>
             ))}
           </div>
         </section>
@@ -661,21 +787,30 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 : 'Hiểu cả những niềm vui lẫn góc khuất vất vả của từng nghề qua chia sẻ từ người trong cuộc trước khi đưa ra quyết định.'}
             </p>
           </div>
-          <button onClick={onWatchStories} className="cv-btn cv-btn--tonal self-start md:self-auto shrink-0">
-            <PlayCircle className="w-4 h-4" aria-hidden="true" />
-            <span>
-              {isEn ? `Watch All ${VIDEO_STORIES_DATA.length} Videos` : `Xem tất cả ${VIDEO_STORIES_DATA.length} video`}
-            </span>
-          </button>
+          <KaioPressScale enabled={isNativeApp} haptic="selection">
+            <button onClick={onWatchStories} className="cv-btn cv-btn--tonal self-start md:self-auto shrink-0">
+              <PlayCircle className="w-4 h-4" aria-hidden="true" />
+              <span>
+                {isEn ? `Watch All ${VIDEO_STORIES_DATA.length} Videos` : `Xem tất cả ${VIDEO_STORIES_DATA.length} video`}
+              </span>
+            </button>
+          </KaioPressScale>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
           {featuredVideos.map((video, idx) => (
-            <div
+            <KaioPressScale
               key={video.id}
-              {...tapProps(onWatchStories)}
-              className={`group cv-surface-card !rounded-[20px] overflow-hidden ${idx >= 2 ? 'hidden md:flex' : 'flex'} flex-col justify-between cursor-pointer min-w-0 active:scale-[0.99] transition-transform`}
+              enabled={isNativeApp}
+              haptic="selection"
+              className={idx >= 2 ? 'hidden md:flex' : 'flex'}
             >
+              <div
+                {...tapProps(onWatchStories)}
+                className={`group ${
+                  isNativeApp ? 'cv-glass-card' : 'cv-surface-card active:scale-[0.99] transition-transform'
+                } !rounded-[20px] w-full overflow-hidden flex flex-col justify-between cursor-pointer min-w-0`}
+              >
               <div>
                 <div className="relative aspect-video bg-(--md-sys-color-ink) overflow-hidden">
                   <img
@@ -713,6 +848,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
               </div>
             </div>
+            </KaioPressScale>
           ))}
         </div>
       </section>
