@@ -15,8 +15,9 @@ import {
 } from "lucide-react";
 import { CanonicalGrade } from "../types";
 import { resolveApiUrl } from "../utils/apiBase";
-import { authFetch, currentSession, setSession } from "../utils/authSession";
-import { formatGradeLabel, loadStudentProfile, normalizeGrade, saveStudentProfile } from "../utils/storage";
+import { authFetch, currentSession, sessionGeneration, setSession } from "../utils/authSession";
+import { formatGradeLabel, loadStudentProfile, ownerKey, removeStudentProfile, normalizeGrade, saveStudentProfile } from "../utils/storage";
+import { AI_REPORTS_STORAGE_KEY, BOOKMARK_BASE_KEY, RIASEC_ANSWERS_KEY } from "../utils/cloudSync";
 import { useLanguage } from "../i18n/LanguageContext";
 
 interface AuthContextValue {
@@ -130,8 +131,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const load = useCallback(async () => {
     try {
       if (!currentSession()) return;
+      const started = sessionGeneration();
       const response = await authFetch("/api/account");
       const data = await response.json().catch(() => null);
+      if (started !== sessionGeneration()) return;
       if (!response.ok) {
         if (response.status === 401) {
           setSession(null);
@@ -215,9 +218,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSession(null);
       setUser(null);
       try {
-        localStorage.removeItem("cham_viec_student_profile_v2");
-        localStorage.removeItem("cham_viec_riasec_answers");
-        sessionStorage.removeItem("cham_viec_test_idem_key");
+        if (user?.id) {
+          for (const key of [RIASEC_ANSWERS_KEY, AI_REPORTS_STORAGE_KEY, BOOKMARK_BASE_KEY]) {
+            localStorage.removeItem(ownerKey(key, user.id));
+          }
+          sessionStorage.removeItem(ownerKey("cham_viec_test_idem_key", user.id));
+          removeStudentProfile(user.id);
+        }
       } catch {
         // ignore storage errors
       }
@@ -241,7 +248,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setDeleteBusy(false);
     }
-  }, [serverMessage, showToast, vi]);
+  }, [serverMessage, showToast, vi, user?.id]);
 
   // Capture-phase Capacitor hardware back + Escape key support so modals close before App pops tab history
   const modalStateRef = useRef({ authOpen, accountOpen, busy, resendBusy, deleteBusy, confirmDeleteStep });
@@ -303,9 +310,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     phone: phone.trim(),
   });
 
-  const persistLocalRegProfile = (userEmail: string) => {
+  const persistLocalRegProfile = (userEmail: string, id?: string) => {
+    if (!id) return;
     try {
-      const current = loadStudentProfile();
+      const current = loadStudentProfile(id);
       const updated = {
         ...current,
         name: fullName.trim() || current.name || "",
@@ -316,7 +324,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         updatedAt: new Date().toISOString(),
       };
       saveStudentProfile(updated);
-      window.dispatchEvent(new CustomEvent("chamviec:profile-updated", { detail: updated }));
     } catch {
       // ignore localStorage failures
     }
@@ -363,7 +370,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (data.session) {
-        if (signup) persistLocalRegProfile(cleanEmail);
+        if (signup) persistLocalRegProfile(cleanEmail, data.session.user?.id);
         setSession(data.session);
         await load();
         setAuthOpen(false);
@@ -381,7 +388,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               : "Signed in! Your profile will now sync.",
         );
       } else if (signup || data.requiresOtp) {
-        persistLocalRegProfile(cleanEmail);
         setOtpCode("");
         setResendCooldown(0);
         setOtpStep(true);
@@ -448,7 +454,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
-      persistLocalRegProfile(cleanEmail);
+      persistLocalRegProfile(cleanEmail, data.session.user?.id);
       setSession(data.session);
       await load();
       setAuthOpen(false);
@@ -512,7 +518,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     { id: "tu_do", label: vi ? "Thí sinh tự do" : "Independent" },
   ];
 
-  const accountProfile = accountOpen ? loadStudentProfile() : null;
+  const accountProfile = accountOpen ? loadStudentProfile(user?.id) : null;
   const displayName = user?.fullName || user?.profile?.fullName || accountProfile?.name?.trim() || "";
   const displayGrade = user?.grade || user?.profile?.grade || accountProfile?.grade;
   const userInitial = (displayName[0] || user?.email?.trim?.()[0] || "U").toUpperCase();

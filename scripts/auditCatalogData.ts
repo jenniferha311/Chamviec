@@ -17,6 +17,7 @@ import {
   admissionCategory,
   classifyAdmissionMethod,
   extractSubjectCombinations,
+  isValidSubjectCombinationCode,
   isThptComparable,
 } from '../src/utils/admissionData.ts';
 import type { AdmissionRecord, UniversityProgram } from '../src/types/index.ts';
@@ -237,7 +238,7 @@ export function runCatalogAudit(): CatalogAuditReport {
     examMethodBreakdown[method] = (examMethodBreakdown[method] ?? 0) + 1;
 
     for (const c of extractSubjectCombinations(r)) {
-      if (!/^[ABCDHKMTVX]\d{2}$/.test(c)) {
+      if (!isValidSubjectCombinationCode(c)) {
         nonStandardCombosLeaked.add(c);
       }
     }

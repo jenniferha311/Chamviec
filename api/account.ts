@@ -1,5 +1,5 @@
 import { database, authenticatedUser, checked, endpoint } from '../src/server/database.ts';
-import { readCatalog, readCatalogPage, CATALOG_PAGE_SIZE } from '../src/server/catalog.ts';
+import { adminCatalogRow, readCatalog, readCatalogPage, CATALOG_PAGE_SIZE } from '../src/server/catalog.ts';
 import { handleCloudStateRequest } from '../src/server/cloudStateHandler.ts';
 
 export type SignupGrade = '10' | '11' | '12' | 'tu_do';
@@ -715,7 +715,7 @@ export default endpoint(async (req, res) => {
       }
       checked(await db.from('enterprise_batches').update({ data: d }).eq('id', body.id));
     } else {
-      checked(await db.from('catalog').upsert({ kind: body.kind, id: body.id, data: body.data }));
+      checked(await db.from('catalog').upsert(adminCatalogRow(body.kind, body.id, body.data)));
     }
     return res.json({ success: true });
   }

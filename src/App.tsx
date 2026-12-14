@@ -1,11 +1,13 @@
 import { useAuth } from './components/AuthContext';
-import { DEFAULT_PROFILE } from './utils/storage';
+import { currentSession } from './utils/authSession';
 import {
   AI_REPORTS_STORAGE_KEY,
   fetchCloudWorkspace,
   LAB_QUALITY_KEY,
   LANG_KEY,
   mergeCloudWithLocal,
+  readBookmarkBase,
+  rememberBookmarkBase,
   pushCloudWorkspace,
   readLocalAiReportsDraft,
   readLocalPreferences,
@@ -22,10 +24,10 @@ import React, { useState, useEffect, useLayoutEffect, useRef, lazy, Suspense } f
 import { Navbar } from './components/Navbar';
 import { LabId, StudentProfile } from './types';
 import { isValidLabId } from './data/labRegistry';
-import { loadStudentProfile, saveStudentProfile } from './utils/storage';
+import { loadStudentProfile, ownerKey, sameOwner, saveStudentProfile } from './utils/storage';
 import { Sparkles, ShieldCheck, WifiOff, Cloud, CloudOff, RefreshCw } from 'lucide-react';
 import { useLanguage } from './i18n/LanguageContext';
-import { isNativeCapacitorApp } from './utils/capacitorBridge';
+import { isNativeCapacitorApp, writeTabUrl, popNativeTab } from './utils/capacitorBridge';
 import { useNativeShell } from './utils/useNativeShell';
 import { MotionConfig } from 'motion/react';
 import { KaioAmbientBackdrop, KaioToastProvider } from './components/kaio';
@@ -46,14 +48,22 @@ const PrivacyPolicyView = lazy(() => import('./components/PrivacyPolicyView').th
 const PhuongAssistantModal = lazy(() => import('./components/PhuongAssistantModal').then(m => ({ default: m.PhuongAssistantModal })));
 
 export default function App() {
+  const { user, ready } = useAuth();
+  if (!ready) return <div role="status">Đang tải…</div>;
+  // Unmount all owner-specific component state, including open forms and chat history.
+  return <Workspace key={ownerKey('workspace', user?.id)} />;
+}
+
+function Workspace() {
   const { t, language } = useLanguage();
   const { user } = useAuth();
   // Android/iOS app shell only — web keeps its existing behaviour untouched.
   const [isNativeApp] = useState(() => isNativeCapacitorApp());
   useNativeShell(isNativeApp);
+  const [canPush, setCanPush] = useState(false);
   const [profileReady, setProfileReady] = useState(false);
   const [profileError, setProfileError] = useState('');
-  const [profile, setProfile] = useState<StudentProfile>(() => loadStudentProfile());
+  const [profile, setProfile] = useState<StudentProfile>(() => loadStudentProfile(user?.id));
   const [cloudDirtyTick, setCloudDirtyTick] = useState(0);
   const cloudSync = useCloudSyncStatus();
 
@@ -168,12 +178,7 @@ export default function App() {
     setIsMoreOpen(false);
     pushTabHistory(tab);
     if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      if (url.pathname.replace(/\/+$/, '') === '/privacy') {
-        url.pathname = '/';
-      }
-      url.searchParams.set('tab', tab);
-      window.history.pushState({}, '', url.toString());
+      writeTabUrl(tab, isNativeApp);
     }
     if (!isNativeApp) window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -202,10 +207,7 @@ export default function App() {
   useEffect(() => {
     const switchTab = (tab: string) => {
       setCurrentTab(tab);
-      const url = new URL(window.location.href);
-      if (url.pathname.replace(/\/+$/, '') === '/privacy') url.pathname = '/';
-      url.searchParams.set('tab', tab);
-      window.history.replaceState({}, '', url.toString());
+      writeTabUrl(tab, true);
       window.scrollTo({ top: 0 });
     };
     const handleBack = (event: Event) => {
@@ -232,17 +234,10 @@ export default function App() {
         event.preventDefault();
         return; // Do NOT stopImmediatePropagation — let the open child modal/3D lab listener close itself
       }
-      const history = tabHistoryRef.current;
-      if (history.length > 1) {
-        history.pop();
-        const previous = history[history.length - 1];
+      const previous = popNativeTab(tabHistoryRef.current, st.currentTab);
+      if (previous !== null) {
         event.preventDefault();
         switchTab(previous);
-        return;
-      }
-      if (st.currentTab !== 'home') {
-        event.preventDefault();
-        switchTab('home');
         return;
       }
       // Already home with nothing open: leave defaultPrevented false so the app exits.
@@ -253,6 +248,9 @@ export default function App() {
 
   // Always save profile changes locally so guests have full persistence
   useEffect(() => {
+    // Record the starting point before a user's first offline edit. Existing
+    // cached bookmarks are not evidence of a new local save.
+    if (!readBookmarkBase(profile.id)) rememberBookmarkBase(profile.id, profile);
     saveStudentProfile(profile);
   }, [profile]);
 
@@ -265,32 +263,38 @@ export default function App() {
 
   // Hydrate full web state from Cloud (/api/cloud-state) for both guests and signed-in users
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     setProfileError('');
-    setProfileReady(false);
+    setCanPush(false);
+    if (isOffline) {
+      setProfileReady(true);
+      return;
+    }
 
-    fetchCloudWorkspace(Boolean(user))
+    fetchCloudWorkspace(Boolean(user), signal)
       .then((res) => {
-        if (cancelled) return;
-        const localProfile = loadStudentProfile();
+        if (signal.aborted) return;
+        const localProfile = loadStudentProfile(user?.id);
         if (res.ok && res.state) {
           const cloudState = res.state;
           const mergedProfile = mergeCloudWithLocal(
             localProfile,
             cloudState.profile || null,
             user?.id,
+            readBookmarkBase(localProfile.id),
           );
           setProfile(mergedProfile);
           saveStudentProfile(mergedProfile);
 
           try {
             if (cloudState.riasecAnswers && typeof cloudState.riasecAnswers === 'object') {
-              const localAnswers = readLocalRiasecAnswers();
+              const localAnswers = readLocalRiasecAnswers(profile.id);
               if (
                 Object.keys(cloudState.riasecAnswers).length >= Object.keys(localAnswers).length &&
                 Object.keys(cloudState.riasecAnswers).length > 0
               ) {
-                localStorage.setItem(RIASEC_ANSWERS_KEY, JSON.stringify(cloudState.riasecAnswers));
+                localStorage.setItem(ownerKey(RIASEC_ANSWERS_KEY, profile.id), JSON.stringify(cloudState.riasecAnswers));
               }
             }
             if (cloudState.preferences?.language) {
@@ -306,7 +310,7 @@ export default function App() {
               );
             }
             if (Array.isArray(cloudState.aiReportsDraft) && cloudState.aiReportsDraft.length > 0) {
-              const localReports = readLocalAiReportsDraft();
+              const localReports = readLocalAiReportsDraft(profile.id);
               const byId = new Map<string, any>();
               for (const item of [...localReports, ...cloudState.aiReportsDraft] as any[]) {
                 if (item && typeof item === 'object' && item.messageId) {
@@ -315,7 +319,7 @@ export default function App() {
               }
               if (byId.size > 0) {
                 localStorage.setItem(
-                  AI_REPORTS_STORAGE_KEY,
+                  ownerKey(AI_REPORTS_STORAGE_KEY, profile.id),
                   JSON.stringify(Array.from(byId.values()).slice(-100)),
                 );
               }
@@ -324,41 +328,46 @@ export default function App() {
           } catch {
             // ignore storage errors
           }
-        } else if (user?.id) {
-          const normalized = { ...DEFAULT_PROFILE, ...localProfile, id: user.id };
-          setProfile(normalized);
-          saveStudentProfile(normalized);
+        }
+        if (res.ok) {
+          rememberBookmarkBase(localProfile.id, res.state?.profile || null);
+          setCanPush(true);
         }
         setProfileReady(true);
       })
       .catch(() => {
-        if (!cancelled) setProfileReady(true);
+        if (!signal.aborted) setProfileReady(true);
       });
 
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.id]);
+    return () => controller.abort();
+  }, [user?.id, isOffline]);
 
   // Debounced full web state sync to Cloud (/api/cloud-state) for both guests and signed-in users
   useEffect(() => {
-    if (!profileReady) return;
-    if (user && profile.id !== user.id) return;
+    if (!profileReady || !canPush || isOffline || !sameOwner(profile.id, user?.id)) return;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
+      if (user?.id !== currentSession()?.user?.id) return;
       pushCloudWorkspace(
         {
           profile,
-          riasecAnswers: readLocalRiasecAnswers(),
+          riasecAnswers: readLocalRiasecAnswers(profile.id),
           preferences: readLocalPreferences(),
           roleplayAttempts: profile.roleplayAttempts || [],
           labSessions: profile.labCompletions || [],
-          aiReportsDraft: readLocalAiReportsDraft(),
+          aiReportsDraft: readLocalAiReportsDraft(profile.id),
         },
         Boolean(user),
-      ).catch(() => {});
+        controller.signal,
+      ).then((result) => {
+        if (result.ok && !controller.signal.aborted) rememberBookmarkBase(profile.id, profile);
+      });
     }, 700);
-    return () => clearTimeout(timer);
-  }, [profile, user?.id, profileReady, cloudDirtyTick]);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [profile, user?.id, profileReady, canPush, isOffline, cloudDirtyTick]);
 
   const handleOpenTask = (taskId: string) => {
     setSelectedLabId(null);

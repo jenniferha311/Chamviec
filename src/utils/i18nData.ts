@@ -50,6 +50,27 @@ const SUBJECT_EN_MAP: Record<string, string> = {
   'Ngoại ngữ (Anh, Trung, Nhật, Hàn)': 'Foreign Languages (EN, ZH, JP, KR)',
 };
 
+// Profile buttons and previously saved profiles use both English and Vietnamese labels.
+const SUBJECT_ALIASES = new Map<string, string>();
+for (const labels of [
+  ['Toán học', 'Toán'], ['Ngữ văn', 'Văn'], ['Tiếng Anh', 'Tiếng Anh / Tiếng Pháp'],
+  ['Vật lý'], ['Hóa học'], ['Sinh học'], ['Lịch sử'], ['Địa lý'],
+  ['Tin học', 'Informatics / CS'], ['Công nghệ', 'Technology / Engineering'],
+  ['Giáo dục kinh tế & Pháp luật', 'GDKT & PL', 'Kinh tế & Pháp luật', 'Kinh tế - Pháp luật',
+    'Giáo dục kinh tế và pháp luật', 'Giáo dục công dân / Kinh tế & Pháp luật'],
+  ['Mỹ thuật / Âm nhạc', 'Mỹ thuật', 'Mỹ thuật / Vẽ hình họa', 'Âm nhạc', 'Arts / Music'],
+]) {
+  for (const label of labels) {
+    SUBJECT_ALIASES.set(label, labels[0]);
+    if (SUBJECT_EN_MAP[label]) SUBJECT_ALIASES.set(SUBJECT_EN_MAP[label], labels[0]);
+  }
+}
+
+export function subjectKey(subject: string): string {
+  const label = subject.trim().replace(/\s*\([^()]+\)$/, '');
+  return SUBJECT_ALIASES.get(label) ?? label;
+}
+
 export function localizeSubject(subj: string, lang: 'vi' | 'en'): string {
   if (lang === 'vi' || !subj) return subj;
   if (SUBJECT_EN_MAP[subj]) return SUBJECT_EN_MAP[subj];

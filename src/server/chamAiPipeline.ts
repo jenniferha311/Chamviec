@@ -1304,7 +1304,7 @@ export function retrieveGrounding(
   const yearMatch = normQuery.match(/\b(202[0-9])\b/);
   const requestedYear = yearMatch ? Number(yearMatch[1]) : undefined;
   const requestedExamMethod = detectExamMethodFromQuery(normQuery);
-  const comboMatch = query.match(/\b([ABCDHKMTVX]\d{2})\b/i);
+  const comboMatch = query.match(/\b([ABCDHKMNTVX]\d{2})\b/i);
   const candidateCombo = comboMatch ? comboMatch[1].toUpperCase() : undefined;
   const requestedCombination =
     candidateCombo && isValidSubjectCombinationCode(candidateCombo) ? candidateCombo : undefined;

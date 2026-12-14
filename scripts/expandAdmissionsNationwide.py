@@ -40,7 +40,7 @@ HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (compatible; ChamViec-admissions-builder)'
 }
 
-VALID_COMBO_RE = re.compile(r'\b([ABCDHKMTVX]\d{2})\b')
+VALID_COMBO_RE = re.compile(r'\b([ABCDHKMNTVX]\d{2})\b')
 
 BRANCH_PROVINCE_MAP = {
     'thanh hóa': ('Phân hiệu Thanh Hóa', 'Thanh Hóa', 'Miền Trung'),

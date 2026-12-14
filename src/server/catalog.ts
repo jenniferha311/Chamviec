@@ -18,6 +18,17 @@ export interface CatalogRow<T = any> {
   updated_at?: string;
 }
 
+export function adminCatalogRow(kind: string, id: string, data: Record<string, unknown>) {
+  const editedAt = new Date().toISOString();
+  return {
+    kind, id,
+    data: { ...data, id, editedByAdmin: true, adminEditedAt: editedAt },
+    edited_by_admin: true,
+    admin_edited_at: editedAt,
+    updated_at: editedAt,
+  };
+}
+
 export function isAdminEditedCatalogRow(row: Pick<CatalogRow, 'data' | 'edited_by_admin'> | undefined): boolean {
   if (!row) return false;
   if (row.edited_by_admin === true) return true;
@@ -128,7 +139,7 @@ export function reconcileCatalogKind<T extends { id?: string }>(
 export async function readCatalogPage(page: number, db = database()) {
   const result = await db
     .from('catalog')
-    .select('kind,id,data', { count: 'exact' })
+    .select('kind,id,data,edited_by_admin', { count: 'exact' })
     .order('kind')
     .order('id')
     .range(page * CATALOG_PAGE_SIZE, (page + 1) * CATALOG_PAGE_SIZE - 1);
@@ -142,7 +153,7 @@ export async function readCatalog(kinds?: string[], db = database()) {
   const rows: CatalogRow[] = [];
   const pageSize = CATALOG_PAGE_SIZE;
   for (let offset = 0; ; offset += pageSize) {
-    let query = db.from('catalog').select('kind,id,data').order('kind').order('id');
+    let query = db.from('catalog').select('kind,id,data,edited_by_admin').order('kind').order('id');
     if (kinds?.length) query = query.in('kind', kinds);
     const page = checked(await query.range(offset, offset + pageSize - 1));
     rows.push(...page);

@@ -79,11 +79,11 @@ export const Admission2026Center: React.FC<Admission2026CenterProps> = ({ onOpen
   const [examScore, setExamScore] = useState<{ correct: number; total: number; percentage: number } | null>(null);
 
   // EIE Education English Account Registration State
-  const [eieFullName, setEieFullName] = useState(() => loadStudentProfile().name?.trim() || '');
+  const [eieFullName, setEieFullName] = useState(() => loadStudentProfile(user?.id).name?.trim() || '');
   const [eieGradeLevel, setEieGradeLevel] = useState<'lop_10' | 'lop_11' | 'lop_12' | 'thi_sinh_tu_do'>(() =>
-    gradeToEieLevel(loadStudentProfile().grade)
+    gradeToEieLevel(loadStudentProfile(user?.id).grade)
   );
-  const [eieEmail, setEieEmail] = useState(() => loadStudentProfile().email?.trim() || '');
+  const [eieEmail, setEieEmail] = useState(() => loadStudentProfile(user?.id).email?.trim() || '');
   const [eieSubmitting, setEieSubmitting] = useState(false);
   const [eieSuccessData, setEieSuccessData] = useState<{ registrationCode: string; message: string } | null>(null);
   const [eieErrorMessage, setEieErrorMessage] = useState<string | null>(null);
@@ -91,7 +91,7 @@ export const Admission2026Center: React.FC<Admission2026CenterProps> = ({ onOpen
   // Keep EIE form prefilled from saved profile / signed-in user
   useEffect(() => {
     const syncEiePrefill = () => {
-      const saved = loadStudentProfile();
+      const saved = loadStudentProfile(user?.id);
       setEieFullName((prev) => prev || saved.name?.trim() || '');
       setEieEmail((prev) => prev || user?.email || saved.email?.trim() || '');
       if (!eieGradeTouchedRef.current && saved.grade) {

@@ -6,8 +6,8 @@ import {
   RoleplayAttemptRecord,
   StudentProfile,
 } from '../types';
-import { DEFAULT_PROFILE } from './storage';
-import { authFetch } from './authSession';
+import { DEFAULT_PROFILE, ownerKey, sameOwner } from './storage';
+import { authFetch, currentSession } from './authSession';
 import { resolveApiUrl } from './apiBase';
 
 export const CLOUD_WORKSPACE_TOKEN_KEY = 'cham_viec_cloud_workspace_token';
@@ -111,9 +111,9 @@ export function readLocalPreferences(): CloudWorkspacePreferences {
   return prefs;
 }
 
-export function readLocalRiasecAnswers(): Record<string, { rating: number; hasTried: boolean }> {
+export function readLocalRiasecAnswers(profileId?: string): Record<string, { rating: number; hasTried: boolean }> {
   try {
-    const raw = localStorage.getItem(RIASEC_ANSWERS_KEY);
+    const raw = localStorage.getItem(ownerKey(RIASEC_ANSWERS_KEY, profileId));
     const parsed = raw ? JSON.parse(raw) : {};
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch {
@@ -121,9 +121,9 @@ export function readLocalRiasecAnswers(): Record<string, { rating: number; hasTr
   }
 }
 
-export function readLocalAiReportsDraft(): unknown[] {
+export function readLocalAiReportsDraft(profileId?: string): unknown[] {
   try {
-    const raw = localStorage.getItem(AI_REPORTS_STORAGE_KEY);
+    const raw = localStorage.getItem(ownerKey(AI_REPORTS_STORAGE_KEY, profileId));
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -170,11 +170,52 @@ function mergeRoleplayAttempts(
   );
 }
 
+export const BOOKMARK_BASE_KEY = 'cham_viec_bookmark_base';
+const bookmarkFields = ['savedAdmissions', 'savedCareers', 'savedMajors', 'savedUniversities', 'savedVideos'] as const;
+type BookmarkBase = Partial<Pick<StudentProfile, typeof bookmarkFields[number]>>;
+
+export function readBookmarkBase(profileId: string): BookmarkBase | null {
+  try {
+    return JSON.parse(localStorage.getItem(ownerKey(BOOKMARK_BASE_KEY, profileId)) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+export function rememberBookmarkBase(profileId: string, profile: StudentProfile | null): void {
+  try {
+    const base: BookmarkBase = {};
+    for (const key of bookmarkFields) base[key] = profile?.[key] || [];
+    localStorage.setItem(ownerKey(BOOKMARK_BASE_KEY, profileId), JSON.stringify(base));
+  } catch {
+    // If storage is unavailable, prefer explicit remote lists on the next load.
+  }
+}
+
+// Apply only this device's changes since its last confirmed cloud snapshot.
+// Without a baseline we can't distinguish an offline addition from a stale cache.
+function mergeBookmarks(local: string[] = [], cloud?: string[], base?: string[]): string[] {
+  if (!Array.isArray(cloud)) return local;
+  if (!Array.isArray(base)) return mergeUniqueStrings(cloud);
+  const previous = new Set(base);
+  const current = new Set(local);
+  return mergeUniqueStrings(
+    cloud.filter(id => !previous.has(id) || current.has(id)),
+    local.filter(id => !previous.has(id)),
+  );
+}
+
 export function mergeCloudWithLocal(
   local: StudentProfile,
   cloud: StudentProfile | null,
   userId?: string,
+  base?: BookmarkBase | null,
 ): StudentProfile {
+  if (!sameOwner(local.id, userId)) {
+    local = userId ? { ...DEFAULT_PROFILE, id: userId } : DEFAULT_PROFILE;
+    base = null;
+  }
+  if (cloud?.id && !sameOwner(cloud.id, userId)) cloud = null;
   if (!cloud) {
     return {
       ...DEFAULT_PROFILE,
@@ -247,11 +288,11 @@ export function mergeCloudWithLocal(
     preferredRegions: mergeUniqueStrings(cloud.preferredRegions, local.preferredRegions),
     preferredProvinces: mergeUniqueStrings(cloud.preferredProvinces, local.preferredProvinces),
     targetCombinations: mergeUniqueStrings(cloud.targetCombinations, local.targetCombinations),
-    savedAdmissions: mergeUniqueStrings(cloud.savedAdmissions, local.savedAdmissions),
-    savedCareers: mergeUniqueStrings(cloud.savedCareers, local.savedCareers),
-    savedMajors: mergeUniqueStrings(cloud.savedMajors, local.savedMajors),
-    savedUniversities: mergeUniqueStrings(cloud.savedUniversities, local.savedUniversities),
-    savedVideos: mergeUniqueStrings(cloud.savedVideos, local.savedVideos),
+    savedAdmissions: mergeBookmarks(local.savedAdmissions, cloud.savedAdmissions, base?.savedAdmissions),
+    savedCareers: mergeBookmarks(local.savedCareers, cloud.savedCareers, base?.savedCareers),
+    savedMajors: mergeBookmarks(local.savedMajors, cloud.savedMajors, base?.savedMajors),
+    savedUniversities: mergeBookmarks(local.savedUniversities, cloud.savedUniversities, base?.savedUniversities),
+    savedVideos: mergeBookmarks(local.savedVideos, cloud.savedVideos, base?.savedVideos),
     completedTasks: mergeUniqueStrings(cloud.completedTasks, local.completedTasks),
     labCompletions: mergeLabCompletions(local.labCompletions, cloud.labCompletions),
     roleplayAttempts: mergeRoleplayAttempts(local.roleplayAttempts, cloud.roleplayAttempts),
@@ -265,25 +306,28 @@ async function requestCloudApi(
   hasAuthUser: boolean,
   init: RequestInit,
 ): Promise<Response> {
-  const token = getOrCreateCloudWorkspaceToken();
   const headers = new Headers(init.headers);
-  headers.set('X-Cloud-Workspace-Token', token);
   if (hasAuthUser) {
+    // Never fall back to the guest workspace if a signed-in session expires.
+    if (!currentSession()?.access_token) throw new Error('Session unavailable');
     return authFetch('/api/cloud-state', { ...init, headers });
   }
+  headers.set('X-Cloud-Workspace-Token', getOrCreateCloudWorkspaceToken());
   return fetch(resolveApiUrl('/api/cloud-state'), { ...init, headers });
 }
 
-export async function fetchCloudWorkspace(hasAuthUser: boolean): Promise<{
+export async function fetchCloudWorkspace(hasAuthUser: boolean, signal?: AbortSignal): Promise<{
   ok: boolean;
   ownerKind?: 'user' | 'guest';
   state: CloudWorkspaceState | null;
 }> {
-  updateSyncSnapshot({ status: 'hydrating' });
+  updateSyncSnapshot({ status: 'hydrating', lastSyncedAt: null, ownerKind: null });
   try {
-    const res = await requestCloudApi(hasAuthUser, { method: 'GET' });
+    const res = await requestCloudApi(hasAuthUser, { method: 'GET', signal });
     const data = await res.json().catch(() => null);
-    if (!res.ok || !data?.success) {
+    if (signal?.aborted) throw new Error('Workspace changed');
+    if (!res.ok || !data?.success || data.ownerKind !== (hasAuthUser ? 'user' : 'guest') ||
+        (data.state?.profile?.id && !sameOwner(data.state.profile.id, hasAuthUser ? currentSession()?.user?.id : undefined))) {
       updateSyncSnapshot({
         status: res.status === 503 ? 'offline' : 'error',
       });
@@ -301,7 +345,7 @@ export async function fetchCloudWorkspace(hasAuthUser: boolean): Promise<{
       state: data.state || null,
     };
   } catch {
-    updateSyncSnapshot({ status: 'offline' });
+    if (!signal?.aborted) updateSyncSnapshot({ status: 'offline' });
     return { ok: false, state: null };
   }
 }
@@ -309,16 +353,19 @@ export async function fetchCloudWorkspace(hasAuthUser: boolean): Promise<{
 export async function pushCloudWorkspace(
   payload: Omit<CloudWorkspaceState, 'updatedAt' | 'workspaceId'>,
   hasAuthUser: boolean,
+  signal?: AbortSignal,
 ): Promise<{ ok: boolean; state?: CloudWorkspaceState }> {
   updateSyncSnapshot({ status: 'syncing' });
   try {
     const res = await requestCloudApi(hasAuthUser, {
-      method: 'PUT',
+      method: 'PUT', signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => null);
-    if (!res.ok || !data?.success) {
+    if (signal?.aborted) throw new Error('Workspace changed');
+    if (!res.ok || !data?.success || data.ownerKind !== (hasAuthUser ? 'user' : 'guest') ||
+        (data.state?.profile?.id && !sameOwner(data.state.profile.id, hasAuthUser ? currentSession()?.user?.id : undefined))) {
       updateSyncSnapshot({
         status: res.status === 503 ? 'offline' : 'error',
       });
@@ -332,7 +379,7 @@ export async function pushCloudWorkspace(
     });
     return { ok: true, state: data.state };
   } catch {
-    updateSyncSnapshot({ status: 'offline' });
+    if (!signal?.aborted) updateSyncSnapshot({ status: 'offline' });
     return { ok: false };
   }
 }

@@ -1,5 +1,6 @@
 import { authFetch } from '../utils/authSession';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useLayoutEffect } from 'react';
+import { submitRiasecAttempt } from '../utils/riasecSubmission';
 import {
   Sparkles,
   RefreshCw,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-react';
 import { CanonicalGrade, GradeLevel, RiasecCode, StudentProfile, TestQuotaInfo } from '../types';
 import { RIASEC_INFO, RIASEC_QUESTIONS } from '../data/riasecQuestions';
-import { exportProfileToJson, loadStudentProfile, normalizeGrade, saveStudentProfile } from '../utils/storage';
+import { exportProfileToJson, loadStudentProfile, normalizeGrade, ownerKey, saveStudentProfile } from '../utils/storage';
 import { notifyCloudStateDirty } from '../utils/cloudSync';
 import { getTestAttemptKey } from '../utils/testAttempt';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -46,7 +47,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [questionAnswers, setQuestionAnswers] = useState<Record<string, { rating: number; hasTried: boolean }>>(() => {
     // Restore past answers if saved
     try {
-      const saved = localStorage.getItem('cham_viec_riasec_answers');
+      const saved = localStorage.getItem(ownerKey('cham_viec_riasec_answers', profile.id));
       if (saved) return JSON.parse(saved);
     } catch (e) {
       // ignore
@@ -64,11 +65,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [quotaNotice, setQuotaNotice] = useState<string | null>(null);
 
 
+  const pendingAttempt = useRef<AbortController | null>(null);
+  // Each submission belongs to one draft. Invalidate it on edits, hydration or unmount.
+  useLayoutEffect(() => {
+    setIsSubmittingAttempt(false);
+    return () => {
+      pendingAttempt.current?.abort();
+      pendingAttempt.current = null;
+    };
+  }, [questionAnswers]);
+
   // Fetch quota from server on mount & keep basic profile synced with Auth signup
   useEffect(() => {
     fetchQuota();
     try {
-      const stored = loadStudentProfile();
+      const stored = loadStudentProfile(user?.id);
       if (stored.updatedAt && profile.updatedAt && stored.updatedAt > profile.updatedAt) {
         setProfile((prev) => ({
           ...prev,
@@ -86,7 +97,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
     const onProfileUpdated = (event: Event) => {
       const detail = (event as CustomEvent<StudentProfile>).detail;
-      const latest = detail || loadStudentProfile();
+      const latest = detail || loadStudentProfile(user?.id);
+      if (latest.id !== profile.id) return;
       setProfile((prev) => ({
         ...prev,
         name: latest.name ?? prev.name,
@@ -100,7 +112,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     window.addEventListener('chamviec:profile-updated', onProfileUpdated);
     const onCloudHydrated = () => {
       try {
-        const saved = localStorage.getItem('cham_viec_riasec_answers');
+        const saved = localStorage.getItem(ownerKey('cham_viec_riasec_answers', profile.id));
         if (saved) {
           const parsed = JSON.parse(saved);
           if (parsed && typeof parsed === 'object') {
@@ -169,7 +181,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     const nextCount = Object.keys(nextAnswers).length;
     setQuestionAnswers(nextAnswers);
     try {
-      localStorage.setItem('cham_viec_riasec_answers', JSON.stringify(nextAnswers));
+      localStorage.setItem(ownerKey('cham_viec_riasec_answers', profile.id), JSON.stringify(nextAnswers));
     } catch (e) {
       // ignore
     }
@@ -210,6 +222,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const handleSubmitCompleteTest = async () => {
     if (Object.keys(questionAnswers).length !== RIASEC_QUESTIONS.length || isSubmittingAttempt) return;
+    const controller = new AbortController();
+    pendingAttempt.current = controller;
     setIsSubmittingAttempt(true);
     setQuotaNotice(null);
 
@@ -222,44 +236,47 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     });
 
     try {
-      const res = await authFetch('/api/test-attempts', {
+      const result = await submitRiasecAttempt(controller.signal, () => authFetch('/api/test-attempts', {
+        signal: controller.signal,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           answers: questionAnswers,
-          idempotencyKey: getTestAttemptKey(questionAnswers),
+          idempotencyKey: getTestAttemptKey(questionAnswers, sessionStorage, profile.id),
           riasecScores: newScores,
         })
-      });
-
-      const resData = await res.json().catch(() => null);
-      const finalScores = resData?.scores || newScores;
-      const updated = { ...profile, riasecScores: finalScores, riasecAnswerCount: RIASEC_QUESTIONS.length };
-      setProfile(updated);
-      saveStudentProfile(updated);
-      fetchQuota();
-      if (isNativeApp) {
-        kaioHaptics.action();
+      }));
+      if (controller.signal.aborted || result.status === 'cancelled') return;
+      if (result.status === 'refused') {
+        const notice = vi
+          ? 'Máy chủ từ chối lượt nộp này. Hãy kiểm tra hạn mức làm bài.'
+          : 'The server declined this submission. Please check your retake allowance.';
+        setQuotaNotice(notice);
+        showToast(notice, { icon: <AlertCircle className="w-4 h-4" /> });
+        void fetchQuota();
+        return;
+      }
+      // App persists the latest profile; never overwrite edits made during the request.
+      const finalScores = result.status === 'recorded' ? result.scores : newScores;
+      setProfile(prev => ({ ...prev, riasecScores: finalScores, riasecAnswerCount: RIASEC_QUESTIONS.length }));
+      if (isNativeApp) kaioHaptics.action();
+      if (result.status === 'recorded') {
         showToast(
-          vi ? 'Đã lưu kết quả RIASEC · Đang mở gợi ý nghề' : 'RIASEC results saved · Opening matches',
+          vi ? 'Đã lưu kết quả RIASEC vào lịch sử' : 'RIASEC results saved to history',
           { icon: <Check className="w-4 h-4" /> }
         );
-      }
-      onGoToRecommendations();
-    } catch (e) {
-      const updated = { ...profile, riasecScores: newScores, riasecAnswerCount: RIASEC_QUESTIONS.length };
-      setProfile(updated);
-      saveStudentProfile(updated);
-      if (isNativeApp) {
-        kaioHaptics.action();
+      } else {
         showToast(
-          vi ? 'Đã lưu kết quả RIASEC · Đang mở gợi ý nghề' : 'RIASEC results saved · Opening matches',
-          { icon: <Check className="w-4 h-4" /> }
+          vi ? 'Dùng kết quả trên máy. Chưa xác nhận lưu vào lịch sử.' : 'Using local results. Saving to history is unconfirmed.',
+          { icon: <AlertCircle className="w-4 h-4" />, durationMs: 5000 }
         );
       }
       onGoToRecommendations();
     } finally {
-      setIsSubmittingAttempt(false);
+      if (pendingAttempt.current === controller) {
+        pendingAttempt.current = null;
+        setIsSubmittingAttempt(false);
+      }
     }
   };
 
@@ -272,12 +289,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         ? 'Bắt đầu khảo sát mới? Lịch sử bài đã nộp và hạn mức vẫn được giữ. Từ lượt thứ hai cần 1 tín chỉ (50.000đ).'
         : 'Start a new survey? Submitted history and quota are retained. Retakes require one credit (50,000 VND).';
     if (window.confirm(confirmMessage)) {
+      pendingAttempt.current?.abort();
+      setQuotaNotice(null);
       const clean = {...profile,riasecScores:{R:0,I:0,A:0,S:0,E:0,C:0},riasecAnswerCount:0};
       setProfile(clean);
       setQuestionAnswers({});
       setJustCompletedRiasec(false);
-      localStorage.removeItem('cham_viec_riasec_answers');
-      sessionStorage.removeItem('cham_viec_test_idem_key');
+      localStorage.removeItem(ownerKey('cham_viec_riasec_answers', profile.id));
+      sessionStorage.removeItem(ownerKey('cham_viec_test_idem_key', profile.id));
       notifyCloudStateDirty();
     }
   };
@@ -910,7 +929,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       if (existingIdx > -1) {
                         current.splice(existingIdx, 1);
                       } else {
-                        current.push(sub);
+                        current.push(viSubjects[idx]);
                       }
                       handleUpdateField('favoriteSubjects', current);
                     }}

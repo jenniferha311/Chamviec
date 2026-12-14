@@ -11,7 +11,7 @@ import { getLabsForCareer, getPrimaryLabForCareer } from '../data/labRegistry';
 import { MAJORS_DATA } from '../data/majors';
 import { SIMULATION_TASKS } from '../data/tasks';
 import { hasCompletedRiasec, RIASEC_MAX_SCORES } from './riasec';
-import { localizeCareer, localizeMajor, localizeTask, localizeSubject } from './i18nData';
+import { localizeCareer, localizeMajor, localizeTask, localizeSubject, subjectKey } from './i18nData';
 
 export const RULE_ENGINE_VERSION = '3.0.0-interest-80-20';
 
@@ -114,7 +114,7 @@ export function generateRecommendations(
   const top2 = sortedCodes[1] || 'R';
   const top3 = sortedCodes[2] || 'S';
 
-  const localizedSubjects = favoriteSubjects.map((s) => localizeSubject(s, lang));
+  const favoriteKeys = new Set(favoriteSubjects.map(subjectKey));
 
   // Step 1: Lightweight scoring across all careers (strict 80/20 interest rule; 3D lab completions NEVER mutate scores)
   const preliminaryScored = CAREERS_DATA.map((rawCareer) => {
@@ -127,7 +127,7 @@ export function generateRecommendations(
     );
     const careerSubjects = rawCareer.highSchoolSubjects || [];
     const matchingSubjects = careerSubjects.filter((s) =>
-      localizedSubjects.includes(localizeSubject(s, lang)),
+      favoriteKeys.has(subjectKey(s)),
     );
     const subjectPoints =
       favoriteSubjects.length && careerSubjects.length

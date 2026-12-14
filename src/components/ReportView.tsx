@@ -183,7 +183,7 @@ export const ReportView: React.FC<ReportViewProps> = ({ profile }) => {
 
   const effectiveProfile = useMemo(() => {
     try {
-      const stored = loadStudentProfile();
+      const stored = loadStudentProfile(profile.id);
       if (stored.updatedAt && profile.updatedAt && stored.updatedAt > profile.updatedAt) {
         return {
           ...profile,

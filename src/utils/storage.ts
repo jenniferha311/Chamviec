@@ -74,14 +74,29 @@ export const DEFAULT_PROFILE: StudentProfile = {
   reflections: []
 };
 
-export function loadStudentProfile(): StudentProfile {
+// Guest IDs are generated locally; authenticated IDs come from the account API.
+export function ownerKey(key: string, id?: string): string {
+  return key + (id && !id.startsWith('guest_') ? ':user:' + id : ':guest');
+}
+
+export function sameOwner(id?: string, userId?: string): boolean {
+  return ownerKey('', id) === ownerKey('', userId);
+}
+
+export function removeStudentProfile(userId: string): void {
+  localStorage.removeItem(ownerKey(STORAGE_KEY, userId));
+  const legacy = localStorage.getItem(STORAGE_KEY);
+  if (legacy && JSON.parse(legacy)?.id === userId) localStorage.removeItem(STORAGE_KEY);
+}
+
+export function loadStudentProfile(userId?: string): StudentProfile {
+  const fresh = userId ? { ...DEFAULT_PROFILE, id: userId } : DEFAULT_PROFILE;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      saveStudentProfile(DEFAULT_PROFILE);
-      return DEFAULT_PROFILE;
-    }
+    // Legacy profiles carry an owner ID. Never infer ownership of untagged drafts.
+    const raw = localStorage.getItem(ownerKey(STORAGE_KEY, userId)) ?? localStorage.getItem(STORAGE_KEY);
+    if (!raw) return fresh;
     const parsed = JSON.parse(raw);
+    if (!parsed?.id || !sameOwner(parsed.id, userId)) return fresh;
     return {
       ...DEFAULT_PROFILE,
       ...parsed,
@@ -93,14 +108,14 @@ export function loadStudentProfile(): StudentProfile {
     };
   } catch (err) {
     console.error('Failed to load profile from localStorage', err);
-    return DEFAULT_PROFILE;
+    return fresh;
   }
 }
 
 export function saveStudentProfile(profile: StudentProfile): void {
   try {
     const toSave = { ...profile, updatedAt: new Date().toISOString() };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+    localStorage.setItem(ownerKey(STORAGE_KEY, profile.id), JSON.stringify(toSave));
   } catch (err) {
     console.error('Failed to save profile to localStorage', err);
   }
@@ -117,7 +132,7 @@ export function exportProfileToJson(profile: StudentProfile): void {
 }
 
 export function resetProfile(): StudentProfile {
-  localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(ownerKey(STORAGE_KEY));
   const cleanProfile: StudentProfile = {
     ...DEFAULT_PROFILE,
     id: 'guest_' + Math.random().toString(36).substring(2, 9),

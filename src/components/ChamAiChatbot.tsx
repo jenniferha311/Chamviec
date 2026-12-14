@@ -1,3 +1,4 @@
+import { ownerKey } from '../utils/storage';
 import { authFetch } from '../utils/authSession';
 import React, { useState, useRef, useEffect } from 'react';
 import {
@@ -223,9 +224,9 @@ function buildCompactProfilePayload(profile: StudentProfile) {
   };
 }
 
-function loadLocalReportRecords(): AiReportLocalRecord[] {
+function loadLocalReportRecords(profileId: string): AiReportLocalRecord[] {
   try {
-    const raw = localStorage.getItem(AI_REPORTS_STORAGE_KEY);
+    const raw = localStorage.getItem(ownerKey(AI_REPORTS_STORAGE_KEY, profileId));
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -233,11 +234,11 @@ function loadLocalReportRecords(): AiReportLocalRecord[] {
   }
 }
 
-function saveLocalReportRecord(record: AiReportLocalRecord): void {
+function saveLocalReportRecord(record: AiReportLocalRecord, profileId: string): void {
   try {
-    const existing = loadLocalReportRecords().filter((item) => item.messageId !== record.messageId);
+    const existing = loadLocalReportRecords(profileId).filter((item) => item.messageId !== record.messageId);
     const next = [...existing, record].slice(-100);
-    localStorage.setItem(AI_REPORTS_STORAGE_KEY, JSON.stringify(next));
+    localStorage.setItem(ownerKey(AI_REPORTS_STORAGE_KEY, profileId), JSON.stringify(next));
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('cham-cloud-dirty'));
     }
@@ -314,7 +315,7 @@ export const ChamAiChatbot: React.FC<ChamAiChatbotProps> = ({
     Record<string, AiReportLocalRecord>
   >(() => {
     const map: Record<string, AiReportLocalRecord> = {};
-    for (const rec of loadLocalReportRecords()) {
+    for (const rec of loadLocalReportRecords(profile.id)) {
       if (rec?.messageId) map[rec.messageId] = rec;
     }
     return map;
@@ -778,7 +779,7 @@ export const ChamAiChatbot: React.FC<ChamAiChatbotProps> = ({
       lastError: result.delivered ? undefined : result.errorMessage,
     };
 
-    saveLocalReportRecord(updated);
+    saveLocalReportRecord(updated, profile.id);
     setReportStatusByMessageId((prev) => ({
       ...prev,
       [updated.messageId]: updated,

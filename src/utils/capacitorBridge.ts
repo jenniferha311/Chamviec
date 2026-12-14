@@ -98,6 +98,26 @@ export function isNativeCapacitorApp(): boolean {
   return Capacitor.isNativePlatform() || isDevNativePreview();
 }
 
+// Native Back is owned by the tab stack. Never create duplicate WebView entries for it.
+export function writeTabUrl(tab: string, replace: boolean, target = window) {
+  const url = new URL(target.location.href);
+  if (url.pathname.replace(/\/+$/, '') === '/privacy') url.pathname = '/';
+  url.searchParams.set('tab', tab);
+  if (replace) target.history.replaceState({}, '', url.toString());
+  else target.history.pushState({}, '', url.toString());
+}
+
+export function popNativeTab(stack: string[], current: string): string | null {
+  if (stack.length > 1) {
+    stack.pop();
+    return stack[stack.length - 1];
+  }
+  if (current === 'home') return null;
+  // An initial deep link (or the oldest entry of a capped stack) is not Home.
+  stack[0] = 'home';
+  return 'home';
+}
+
 export function initCapacitorBridge(): void {
   if (typeof window !== 'undefined' && isNativeCapacitorApp()) {
     document.documentElement.dataset.kaioGlass = getKaioGlassEnabled() ? 'on' : 'off';
@@ -132,22 +152,14 @@ export function initCapacitorBridge(): void {
   }
 
   // Handle Android hardware Back button cooperatively with App.tsx via cancelable `chamviec:back`.
-  void App.addListener('backButton', ({ canGoBack }) => {
+  void App.addListener('backButton', () => {
     const backEvent = new CustomEvent('chamviec:back', { cancelable: true });
     window.dispatchEvent(backEvent);
     if (backEvent.defaultPrevented) {
       return;
     }
 
-    const shouldHistoryBack =
-      typeof canGoBack === 'boolean'
-        ? canGoBack && window.history.length > 1
-        : window.history.length > 1;
-    if (shouldHistoryBack) {
-      window.history.back();
-      return;
-    }
-
+    // The SPA has exhausted its own history. WebView history may include iframe navigation.
     void App.exitApp().catch(() => {});
   }).catch(() => {});
 

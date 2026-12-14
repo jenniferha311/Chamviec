@@ -103,43 +103,69 @@ export const attemptsHandler = endpoint(async (req, res) => {
   ) {
     return res
       .status(400)
-      .json({ success: false, message: 'Vui lòng hoàn thành đủ 24 câu khảo sát.' });
+      .json({ success: false, persisted: false, message: 'Vui lòng hoàn thành đủ 24 câu khảo sát.' });
   }
   const scores: Record<string, number> = { R: 0, I: 0, A: 0, S: 0, E: 0, C: 0 };
   for (const q of RIASEC_QUESTIONS) scores[q.code] += answers[q.id].rating;
 
-  const u = await optionalUser(req);
-  if (u && typeof b.idempotencyKey === 'string' && b.idempotencyKey.length <= 200) {
+  if (!req.headers?.authorization) {
+    return res.json({ success: true, persisted: false, code: 'LOCAL_ONLY', scores });
+  }
+  const key = b.idempotencyKey;
+  if (typeof key !== 'string' || !key.trim() || key.length > 200) {
+    return res.status(400).json({
+      success: false, persisted: false, code: 'INVALID_ATTEMPT_KEY',
+      message: 'Mã lượt khảo sát không hợp lệ.',
+    });
+  }
+
+  try {
+    const u = await deps.authenticatedUser(req);
+    const db = deps.database();
+    const result = checked(
+      await db.rpc('submit_survey', { p_user: u.id, p_key: key, p_scores: scores })
+    );
+    if (result?.allowed === false) {
+      return res.status(409).json({
+        success: false, persisted: false, code: 'SURVEY_NOT_ALLOWED',
+        message: 'Tài khoản hiện không còn lượt lưu khảo sát.',
+      });
+    }
+    if (result?.allowed !== true || !Number.isSafeInteger(result.attemptNumber) || result.attemptNumber < 1) {
+      throw new Error('Missing survey confirmation');
+    }
+
+    // The RPC already committed the history row. Profile sync is a separate write.
+    let profileSynced = true;
     try {
-      const db = database();
-      const result = checked(
-        await db.rpc('submit_survey', {
-          p_user: u.id,
-          p_key: b.idempotencyKey,
-          p_scores: scores,
-        })
-      );
       const old = checked(
         await db.from('profiles').select('data').eq('user_id', u.id).maybeSingle()
       );
       checked(
         await db.from('profiles').upsert({
           user_id: u.id,
-          data: { ...old?.data, id: u.id, riasecScores: scores, riasecAnswerCount: 24 },
+          data: { ...old?.data, id: u.id, riasecScores: scores, riasecAnswerCount: RIASEC_QUESTIONS.length },
           answers,
         })
       );
-      return res.json({
-        success: true,
-        attemptNumber: result?.attemptNumber || 1,
-        scores,
-      });
     } catch {
-      // Fallback for guest / offline DB
+      profileSynced = false;
     }
+    return res.json({
+      success: true, persisted: true, attemptNumber: result.attemptNumber, scores, profileSynced,
+    });
+  } catch (error) {
+    if ((error as { status?: number })?.status === 401) {
+      return res.status(401).json({
+        success: false, persisted: false, code: 'AUTH_REQUIRED',
+        message: 'Vui lòng đăng nhập lại để lưu lịch sử khảo sát.',
+      });
+    }
+    return res.status(503).json({
+      success: false, persisted: false, code: 'HISTORY_UNAVAILABLE',
+      message: 'Chưa thể xác nhận việc lưu lịch sử khảo sát.',
+    });
   }
-
-  return res.json({ success: true, attemptNumber: 1, scores });
 });
 
 export const registerHandler = endpoint(async (req, res) => {

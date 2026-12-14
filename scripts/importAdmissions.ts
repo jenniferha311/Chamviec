@@ -2,6 +2,7 @@ import 'dotenv/config';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {Client} from 'pg';
 import {isDeepStrictEqual} from 'node:util';
+import {IMPORTABLE_CATALOG_ROW,verifyAdmissionReadback} from './admissionImportGuards.ts';
 import {loadAdmissionSnapshot} from './admissionSnapshot.ts';
 import {UNIVERSITIES_DATA} from '../src/data/admissions.ts';
 import {
@@ -24,24 +25,24 @@ async function run(){
  try{
   await client.query('begin isolation level repeatable read');
   const before=await protectedCounts();
-  const backup=(await client.query('select kind,id,data from public.catalog where kind=any($1::text[]) order by kind,id',[kinds])).rows;
+  const backup=(await client.query('select kind,id,data,edited_by_admin from public.catalog where kind=any($1::text[]) order by kind,id',[kinds])).rows;
   mkdirSync('.admission-source-cache',{recursive:true});
   writeFileSync(`.admission-source-cache/catalog-backup-${Date.now()}.json`,JSON.stringify({createdAt:new Date().toISOString(),before,rows:backup},null,2));
   const legacy=JSON.parse(readFileSync('docs/admissions/legacy-seed-ids.json','utf8'));
-  const removed=await client.query("delete from public.catalog where kind='admissions' and id=any($1::text[])",[legacy]);
+  const removed=await client.query(`delete from public.catalog where kind='admissions' and id=any($1::text[]) and ${IMPORTABLE_CATALOG_ROW}`,[legacy]);
   const counts:Record<string,number>={};
   for(const [kind,items] of Object.entries(groups)){
    const data=items.map(r=>({...r,datasetOwner:'chamviec-admissions',datasetVersion:manifest.version}));
    // Only our previous imports may be removed. Unrelated administrator entries survive.
-   await client.query("delete from public.catalog where kind=$1 and data->>'datasetOwner'='chamviec-admissions' and not(id=any($2::text[]))",[kind,data.map(r=>r.id)]);
+   await client.query(`delete from public.catalog where kind=$1 and data->>'datasetOwner'='chamviec-admissions' and not(id=any($2::text[])) and ${IMPORTABLE_CATALOG_ROW}`,[kind,data.map(r=>r.id)]);
    for(let i=0;i<data.length;i+=100){
     await client.query(`insert into public.catalog(kind,id,data)
      select $1,x->>'id',x from jsonb_array_elements($2::jsonb) x
-     on conflict(kind,id) do update set data=excluded.data`,[kind,JSON.stringify(data.slice(i,i+100))]);
+     on conflict(kind,id) do update set data=excluded.data where ${IMPORTABLE_CATALOG_ROW}`,[kind,JSON.stringify(data.slice(i,i+100))]);
    }
-   const actual=(await client.query('select data from public.catalog where kind=$1 and id=any($2::text[]) order by id',[kind,data.map(r=>r.id)])).rows.map(r=>r.data);
-   if(!isDeepStrictEqual(actual,data.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)))throw new Error('Database readback differs');
-   counts[kind]=actual.length;
+   const actual=(await client.query('select kind,id,data,edited_by_admin from public.catalog where kind=$1',[kind])).rows;
+   verifyAdmissionReadback(kind,data,backup,actual);
+   counts[kind]=data.length;
   }
   // Upsert universities while preserving any admin-edited university records.
   const uniData=UNIVERSITIES_DATA.map(u=>({...u,datasetOwner:'chamviec-admissions',datasetVersion:manifest.version}));
@@ -49,8 +50,10 @@ async function run(){
    await client.query(`insert into public.catalog(kind,id,data)
     select 'universities',x->>'id',x from jsonb_array_elements($1::jsonb) x
     on conflict(kind,id) do update set data=excluded.data
-    where coalesce((public.catalog.data->>'editedByAdmin')::boolean, false)=false`,[JSON.stringify(uniData.slice(i,i+100))]);
+    where ${IMPORTABLE_CATALOG_ROW}`,[JSON.stringify(uniData.slice(i,i+100))]);
   }
+  const universities=(await client.query("select kind,id,data,edited_by_admin from public.catalog where kind='universities'")).rows;
+  verifyAdmissionReadback('universities',uniData,backup,universities);
   counts.universities=uniData.length;
   // Sync catalog_meta so clients recognize the updated catalog content version.
   const metaRow={

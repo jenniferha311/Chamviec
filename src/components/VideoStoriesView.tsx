@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   BookOpen,
   ExternalLink,
@@ -14,6 +14,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { VideoStory, StudentProfile, ReflectionRecord } from '../types';
+import { listenForVideoDismiss, newVideoSession } from '../utils/videoSession';
 import { VIDEO_STORIES_DATA } from '../data/videoStories';
 import { saveStudentProfile } from '../utils/storage';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -39,9 +40,10 @@ export const VideoStoriesView: React.FC<VideoStoriesViewProps> = ({
 }) => {
   const { t, language } = useLanguage();
   const vi = language === 'vi';
-  const [selectedVideo, setSelectedVideo] = useState<VideoStory | null>(null);
-  const [reflectionAnswer, setReflectionAnswer] = useState('');
-  const [reflectionSuccess, setReflectionSuccess] = useState(false);
+  const [session, setSession] = useState<ReturnType<typeof newVideoSession> | null>(null);
+  const selectedVideo = session?.video;
+  const openModal = (video: VideoStory) => setSession(newVideoSession(video));
+  const closeModal = useCallback(() => setSession(null), []);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedLangFilter, setSelectedLangFilter] = useState<string>('ALL');
@@ -51,17 +53,9 @@ export const VideoStoriesView: React.FC<VideoStoriesViewProps> = ({
     setVisibleCount(6);
   }, [searchQuery, selectedCategory, selectedLangFilter, language]);
 
-  // Keyboard escape listener to close modal
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && selectedVideo) {
-        setSelectedVideo(null);
-        setReflectionSuccess(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedVideo]);
+    if (selectedVideo) return listenForVideoDismiss(window, closeModal);
+  }, [selectedVideo, closeModal]);
 
   const categories = useMemo(() => [
     { id: 'ALL', label: t.stories.categoryAll },
@@ -136,14 +130,14 @@ export const VideoStoriesView: React.FC<VideoStoriesViewProps> = ({
 
   const handleSaveVideoReflection = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedVideo) return;
+    if (!selectedVideo || !session) return;
 
     const newRef: ReflectionRecord = {
       id: 'ref_video_' + Date.now(),
       videoId: selectedVideo.id,
       date: new Date().toISOString().slice(0, 10),
       title: `${language === 'vi' ? 'Phản tư video' : 'Video Reflection'}: ${selectedVideo.title}`,
-      keyInsights: reflectionAnswer,
+      keyInsights: session.answer,
       readinessForChallenges: selectedVideo.realHardships.join('; '),
       differencesNoticed: `${language === 'vi' ? 'Nhân vật' : 'Professional'}: ${selectedVideo.characterName}`,
       nextMicroAction: language === 'vi' ? 'Tìm hiểu thêm về ngành đào tạo và điểm chuẩn của nghề này.' : 'Explore academic programs and cutoffs for this career.'
@@ -155,13 +149,7 @@ export const VideoStoriesView: React.FC<VideoStoriesViewProps> = ({
     };
     setProfile(updatedProfile);
     saveStudentProfile(updatedProfile);
-    setReflectionSuccess(true);
-  };
-
-  const closeModal = () => {
-    setSelectedVideo(null);
-    setReflectionSuccess(false);
-    setReflectionAnswer('');
+    setSession({ ...session, saved: true });
   };
 
   return (
@@ -283,7 +271,7 @@ export const VideoStoriesView: React.FC<VideoStoriesViewProps> = ({
                 {/* Thumbnail / Header */}
                 <div
                   className="relative bg-slate-900 aspect-video flex items-center justify-center overflow-hidden rounded-t-[16px] cursor-pointer"
-                  onClick={() => setSelectedVideo(video)}
+                  onClick={() => openModal(video)}
                 >
                   <img
                     src={`https://img.youtube.com/vi/${video.youtubeId}/hqdefault.jpg`}
@@ -297,7 +285,7 @@ export const VideoStoriesView: React.FC<VideoStoriesViewProps> = ({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setSelectedVideo(video);
+                      openModal(video);
                     }}
                     className="absolute w-14 h-14 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] flex items-center justify-center shadow-lg z-10"
                     aria-label={`${t.stories.watchAndReflect}: ${video.title}`}
@@ -343,7 +331,7 @@ export const VideoStoriesView: React.FC<VideoStoriesViewProps> = ({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setSelectedVideo(video)}
+                        onClick={() => openModal(video)}
                         className="cv-btn cv-btn--filled flex-1 min-w-0"
                       >
                         <BookOpen className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -387,7 +375,7 @@ export const VideoStoriesView: React.FC<VideoStoriesViewProps> = ({
       )}
 
       {/* DETAIL & REFLECTION MODAL (WITH PROMINENT CLOSE BUTTON) */}
-      {activeSelectedVideo && (
+      {activeSelectedVideo && session && (
         <div
           onClick={closeModal}
           className="fixed inset-0 z-50 bg-slate-950/70 flex items-end sm:items-center justify-center sm:p-6 animate-fade-in"
@@ -523,8 +511,8 @@ export const VideoStoriesView: React.FC<VideoStoriesViewProps> = ({
               <textarea
                 id="video-reflection"
                 required
-                value={reflectionAnswer}
-                onChange={(e) => setReflectionAnswer(e.target.value)}
+                value={session.answer}
+                onChange={(e) => setSession({ ...session, answer: e.target.value, saved: false })}
                 placeholder={
                   vi
                     ? 'Điều gì khiến em ấn tượng nhất? Khó khăn nào em sẵn sàng chấp nhận? Hành động nhỏ em muốn thử tuần này là gì?'
@@ -533,7 +521,7 @@ export const VideoStoriesView: React.FC<VideoStoriesViewProps> = ({
                 className="w-full min-h-[112px] p-3 rounded-2xl border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface-container-lowest)] text-base text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)]"
               />
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                {reflectionSuccess ? (
+                {session.saved ? (
                   <span role="status" className="text-sm font-bold text-[var(--md-sys-color-primary)] flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4" aria-hidden="true" /> {t.stories.reflectionSuccess}
                   </span>
@@ -546,10 +534,7 @@ export const VideoStoriesView: React.FC<VideoStoriesViewProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedVideo(null);
-                      setReflectionSuccess(false);
-                    }}
+                    onClick={closeModal}
                     className="cv-btn cv-btn--outlined flex-1 sm:flex-none"
                   >
                     {t.common.close}

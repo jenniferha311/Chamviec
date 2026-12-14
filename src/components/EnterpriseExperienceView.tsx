@@ -108,7 +108,7 @@ export const EnterpriseExperienceView: React.FC = () => {
   };
 
   const handleOpenRegisterModal = (batch: EnterpriseBatch) => {
-    const saved = loadStudentProfile();
+    const saved = loadStudentProfile(user?.id);
     if (!studentName.trim() && saved.name?.trim()) {
       setStudentName(saved.name.trim());
     }

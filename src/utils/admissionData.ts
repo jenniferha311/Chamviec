@@ -182,7 +182,7 @@ export function classifyAdmissionMethod(
   return 'OTHER';
 }
 
-const VALID_COMBINATION_CODE_RE = /^[ABCDHKMTVX]\d{2}$/;
+const VALID_COMBINATION_CODE_RE = /^[ABCDHKMNTVX]\d{2}$/;
 const NON_COMBINATION_EXAM_TOKENS = new Set([
   'TSA',
   'HSA',
@@ -237,7 +237,7 @@ export function extractSubjectCombinations(
   }
 
   if (typeof record.subjectCombination === 'string' && record.subjectCombination.trim()) {
-    const matches = record.subjectCombination.toUpperCase().match(/\b[ABCDHKMTVX]\d{2}\b/g);
+    const matches = record.subjectCombination.toUpperCase().match(/\b[ABCDHKMNTVX]\d{2}\b/g);
     if (matches) {
       for (const m of matches) addCandidate(m);
     }
@@ -291,6 +291,13 @@ export function isThptComparable(record: AdmissionRecord): boolean {
   ) {
     return false;
   }
+  // A published 30-point cutoff may still double a subject before rescaling.
+  const weighted = [record.method, record.calculationFormula, record.subCriteria, record.subjectCombination]
+    .some((field) => {
+      const text = (field || '').replace(/(?:không|chưa)\s+(?:nhân\s+)?(?:hệ\s*số\s*)?/gi, ' ');
+      return /(?:nhân(?:\s+hệ\s*số)?|hệ\s*số|[×*]|\bx)\s*[:=]?\s*[2-9]\b/i.test(text);
+    });
+  if (weighted) return false;
   const methodText = record.method || '';
   if (
     /(?:học bạ|kết quả học tập|kết hợp|tích hợp|tổng hợp|\bHSA\b|\bTSA\b|\bV-?ACT\b|\bV-?SAT\b|\bSPT\b|\bH-?SCA\b|\bSAT\b|\bACT\b|\bIB\b|A-?Level|đánh giá năng lực|đánh giá tư duy|đánh giá đầu vào|chứng chỉ|\(PT2,3,4,5\))/i.test(
